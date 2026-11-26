@@ -26,4 +26,9 @@ export {
   type ChatSession,
   type ProjectItem,
 } from "./workspace/project.store"
-export { usePromptSettingsStore, type FolderItem } from "./workspace/prompt-settings.store"
+export {
+  usePromptSettingsStore,
+  MODEL_CATALOG_ERROR_MESSAGE,
+  getPromptSendBlockedReason,
+  type FolderItem,
+} from "./workspace/prompt-settings.store"

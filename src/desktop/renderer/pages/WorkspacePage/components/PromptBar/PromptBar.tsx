@@ -1,7 +1,13 @@
 import { useRef, useState, type KeyboardEvent } from "react"
 import type { ApprovalMode } from "../../../../../../contracts/permissions"
 import { useClickOutside } from "../../../../hooks/useClickOutside"
-import { toast, useChatStore, useProjectStore, usePromptSettingsStore } from "../../../../stores"
+import {
+  getPromptSendBlockedReason,
+  toast,
+  useChatStore,
+  useProjectStore,
+  usePromptSettingsStore,
+} from "../../../../stores"
 import { canManageQueuedPrompt } from "../../../../stores/workspace/chat.store"
 import { ApprovalModeMenu } from "./components/ApprovalModeMenu"
 import { FolderSelectorMenu } from "./components/FolderSelectorMenu"
@@ -12,9 +18,9 @@ import styles from "./PromptBar.module.scss"
 
 export function PromptBar() {
   const [promptText, setPromptText] = useState("")
-  const modelOptions = usePromptSettingsStore((state) => state.modelOptions)
-  const isModelCatalogLoading = usePromptSettingsStore((state) => state.isModelCatalogLoading)
-  const modelCatalogError = usePromptSettingsStore((state) => state.modelCatalogError)
+  const models = usePromptSettingsStore((state) => state.models)
+  const isCatalogLoading = usePromptSettingsStore((state) => state.isCatalogLoading)
+  const catalogError = usePromptSettingsStore((state) => state.catalogError)
   const selectedModel = usePromptSettingsStore((state) => state.selectedModel)
   const selectedEffort = usePromptSettingsStore((state) => state.selectedEffort)
   const approvalMode = usePromptSettingsStore((state) => state.approvalMode)
@@ -55,13 +61,18 @@ export function PromptBar() {
   const activeQueue = sessionKey ? (queuedPrompts[sessionKey] ?? []) : []
   const hasPromptText = promptText.trim().length > 0
   const showPauseButton = isStreaming && Boolean(activeSessionId) && !hasPromptText
+  const sendBlockedReason = getPromptSendBlockedReason({
+    catalogError,
+    isCatalogLoading,
+    models,
+    selectedModel,
+  })
 
   const submitPrompt = async () => {
     const prompt = promptText.trim()
     if (!prompt || isCreatingSessionRef.current) return
-    // The chat API rejects a model outside the catalog, stop before creating a session
-    if (!modelOptions.some((model) => model.name === selectedModel)) {
-      toast.error(modelCatalogError ? `Could not load models: ${modelCatalogError}` : "Select a model first")
+    if (sendBlockedReason) {
+      toast.error(sendBlockedReason)
       return
     }
 
@@ -202,14 +213,14 @@ export function PromptBar() {
 
             <div className={styles.toolbarActions}>
               <ModelEffortSelector
-                modelOptions={modelOptions}
-                isModelCatalogLoading={isModelCatalogLoading}
-                modelCatalogError={modelCatalogError}
-                onRetryModelCatalog={() => void loadModelCatalog()}
+                models={models}
                 selectedModel={selectedModel}
                 selectedEffort={selectedEffort}
+                isCatalogLoading={isCatalogLoading}
+                catalogError={catalogError}
                 onSelectModel={setSelectedModel}
                 onSelectEffort={setSelectedEffort}
+                onRetryCatalog={() => void loadModelCatalog()}
               />
 
               {showPauseButton ? (
@@ -228,8 +239,9 @@ export function PromptBar() {
                 <button
                   type="button"
                   className={styles.sendButton}
+                  disabled={Boolean(sendBlockedReason)}
                   onClick={() => void submitPrompt()}
-                  title="Send prompt"
+                  title={sendBlockedReason ?? "Send prompt"}
                   aria-label="Send prompt"
                 >
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">

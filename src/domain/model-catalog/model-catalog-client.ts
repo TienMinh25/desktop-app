@@ -1,42 +1,33 @@
 import {
-  ModelCatalogEnvelopeSchema,
-  type ModelCatalogItem,
+  ModelCatalogResponseSchema,
+  type ModelCatalogEntry,
+  type ModelCatalogResponse,
 } from "../../contracts/model-catalog"
 import type { BackendHttpClient } from "../../infrastructure/http/backend-http-client"
 
-const MODEL_CATALOG_TIMEOUT_MS = 15_000
-
-/** Fetches enabled models from `/api/v2/model-catalog` sorted by provider and model order. */
-export async function fetchModelCatalog(http: BackendHttpClient): Promise<ModelCatalogItem[]> {
-  const body = await http.getJson<unknown>(
+export async function fetchModelCatalog(http: BackendHttpClient): Promise<ModelCatalogEntry[]> {
+  const body = await http.getJson<ModelCatalogResponse>(
     "/api/v2/model-catalog",
     {},
-    AbortSignal.timeout(MODEL_CATALOG_TIMEOUT_MS),
+    AbortSignal.timeout(15_000),
   )
-  const parsed = ModelCatalogEnvelopeSchema.safeParse(body)
-  if (!parsed.success) {
-    throw new Error("Backend returned an invalid model catalog response")
-  }
+  // getJson only casts, the schema is the real check
+  const parsed = ModelCatalogResponseSchema.safeParse(body)
+  if (!parsed.success) throw new Error("Backend returned no valid model catalog")
 
-  const providers = [...parsed.data.data.providers]
-    .filter((provider) => provider.is_enable !== false)
-    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-
-  const result: ModelCatalogItem[] = []
-  for (const provider of providers) {
-    const models = [...provider.models]
-      .filter((model) => model.is_enable !== false)
-      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-
-    for (const model of models) {
-      result.push({
-        id: String(model.id),
-        name: model.model_name,
-        description: "",
-        providerKey: provider.provider_key,
-      })
-    }
-  }
-
-  return result
+  return parsed.data.data.providers
+    .filter((provider) => provider.is_enable)
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .flatMap((provider) =>
+      provider.models
+        .filter((model) => model.is_enable)
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((model) => ({
+          modelName: model.model_name,
+          providerKey: provider.provider_key,
+          protocol: provider.protocol,
+          contextWindow: model.context_window,
+          maxOutput: model.max_output,
+        })),
+    )
 }

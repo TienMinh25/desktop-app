@@ -4,10 +4,12 @@ import type { HarnessEvent } from "../contracts/events"
 import { HARNESS_COMMAND_TYPES, HARNESS_EVENT_TYPES } from "../contracts/message-types"
 import { isHarnessCommand } from "../contracts/guards"
 import { ChatClient } from "../domain/chat/chat-client"
+import { fetchModelCatalog } from "../domain/model-catalog/model-catalog-client"
 import { validate } from "../infrastructure/config/environment"
 import { configureConnection, type Db } from "../infrastructure/db/sqlite"
 import { BackendHttpClient } from "../infrastructure/http/backend-http-client"
 import { AuthTokenProvider } from "./auth-token-provider"
+import { createSupportsMediaInput } from "./media-support"
 import { HarnessRuntime } from "../harness/runtime"
 import { PermissionManager } from "../harness/permissions/permission-manager"
 import { QuestionManager } from "../harness/interaction/question-manager"
@@ -36,6 +38,7 @@ const parentPort = process.parentPort
 if (!parentPort) throw new Error("Harness process must be started by Electron utilityProcess.fork")
 const envConfig = validate(process.env)
 const authTokenProvider = new AuthTokenProvider(parentPort)
+const catalogHttp = new BackendHttpClient(envConfig.BACKEND_HOST, authTokenProvider)
 
 const permissionConfig = parsePermissionRules(process.env.HARNESS_PERMISSION_RULES)
 const dbPath = process.env.CCODEX_DB_PATH?.trim()
@@ -68,8 +71,7 @@ const runtime = new HarnessRuntime({
   turns,
   tools,
   permissions,
-  // shortcut: provider of the model is unknown until the app reads the model catalog (M-9), turn on per provider then
-  supportsMediaInput: () => false,
+  supportsMediaInput: createSupportsMediaInput(() => fetchModelCatalog(catalogHttp)),
   askUser(question) { return questions.ask(question) },
   cancelQuestionsForSession(sessionId) { questions.cancelSession(sessionId) },
   // Creates the authenticated backend stream adapter for the selected model.
@@ -132,6 +134,7 @@ function cleanup() {
     mcpHost.close()
     lspManager.close()
     authTokenProvider.close()
+    void catalogHttp.close()
   } finally {
     db?.close()
     db = null

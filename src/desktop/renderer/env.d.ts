@@ -2,7 +2,6 @@
 import type { HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import type { McpConnectorItem, McpListServersParams, McpListServersResponse } from "../../contracts/mcp-registry"
-import type { ModelCatalogItem } from "../../contracts/model-catalog"
 import type { AppUpdaterState } from "../../contracts/updater"
 import type { LspServerStatus, LspSettings } from "../../contracts/lsp"
 import type { AuthState } from "../../contracts/auth"
@@ -13,6 +12,7 @@ import type {
   SubmitConsentRequest,
 } from "../../contracts/consents"
 import type { ProjectsListResult, SessionRow, SidebarSearchResult } from "../../contracts/projects"
+import type { ModelCatalogResult } from "../../contracts/model-catalog"
 import type { OpenMediaPathResult, SessionHistoryTurn } from "../../contracts/session-history"
 
 declare global {
@@ -36,7 +36,6 @@ declare global {
     subscribeAuthState: (listener: (state: AuthState) => void) => () => void
     listMcpServers: (params?: McpListServersParams) => Promise<McpListServersResponse>
     getMcpServerVersion: (serverName: string, version?: string) => Promise<McpConnectorItem>
-    listModelCatalog: () => Promise<ModelCatalogItem[]>
     listLspServers: () => Promise<LspServerStatus[]>
     rescanLspServers: () => Promise<LspServerStatus[]>
     saveLspSettings: (settings: LspSettings) => Promise<LspServerStatus[]>
@@ -59,6 +58,7 @@ declare global {
       }) => void,
     ) => () => void
     listProjects: () => Promise<ProjectsListResult>
+    listModelCatalog: () => Promise<ModelCatalogResult>
     subscribeProjectsChanged: (listener: (result: ProjectsListResult) => void) => () => void
     listSessions: (projectId: string) => Promise<SessionRow[]>
     createSession: (projectId: string, title: string) => Promise<SessionRow>

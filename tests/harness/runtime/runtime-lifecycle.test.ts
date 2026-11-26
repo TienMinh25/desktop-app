@@ -890,7 +890,7 @@ it("stores read media as blob for small images and path reference for PDFs", asy
       turns: trackedStore,
       tools,
       permissions: new PermissionManager(() => {}),
-      supportsMediaInput: () => true,
+      supportsMediaInput: async () => true,
       createChatModel: () => model,
       createExecutionEnvironment: (path) => new TrackingEnvironment(path),
       emit(event) {

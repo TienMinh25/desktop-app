@@ -32,6 +32,7 @@ import { listSessionHistory } from "./message-store"
 import { PROJECT_SYNC_INTERVAL_MS } from "../constants/projectSync"
 import { migrate, openDb, type Db } from "../../infrastructure/db/sqlite"
 import { fetchProjects } from "../../domain/projects/projects-client"
+import { createModelCatalogLoader } from "./model-catalog-loader"
 import type { ProjectsListResult, RemovedProject } from "../../contracts/projects"
 
 getSystemDispatcher()
@@ -259,6 +260,8 @@ function requireTrustedSender(event: Electron.IpcMainInvokeEvent) {
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted IPC sender")
 }
 
+const loadModelCatalog = createModelCatalogLoader(() => fetchModelCatalog(getProjectsHttp()))
+
 // Returns the cached list at once, the fresh list arrives as projects:changed
 registerIpcHandler(ipcMain, IPC_CHANNELS.PROJECTS_LIST, async (event) => {
     requireTrustedSender(event)
@@ -266,6 +269,10 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.PROJECTS_LIST, async (event) => {
     // The workspace calls this once per sign-in, the periodic sync counts from here
     scheduleProjectSync()
     return projectsListResult()
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.MODEL_CATALOG_LIST, async (event) => {
+    requireTrustedSender(event)
+    return await loadModelCatalog()
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_LIST, async (event, projectId: unknown) => {
     requireTrustedSender(event)
@@ -622,10 +629,6 @@ registerIpcHandler(
         return await mcpRegistryClient.getServerVersion(payload.serverName, payload.version ?? "latest")
     },
 )
-registerIpcHandler(ipcMain, IPC_CHANNELS.MODEL_CATALOG_LIST, async (event) => {
-    if (!isTrustedAuthSender(event)) throw new Error("Untrusted model catalog request")
-    return await fetchModelCatalog(getProjectsHttp())
-})
 registerIpcHandler(ipcMain, IPC_CHANNELS.LSP_LIST_SERVERS, async (event) => {
     if (!BrowserWindow.fromWebContents(event.sender)) return []
     return await getLspSettingsStore().list()
