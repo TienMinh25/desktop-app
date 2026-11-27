@@ -7,11 +7,15 @@ export const questionTool: HarnessTool = {
     "question",
     "Ask the user for missing information or a decision needed to continue. Optional choices are suggestions; the user may enter a different answer. Wait for the reply before continuing.",
     {
-      prompt: { type: "string", description: "The question to show the user" },
+      // The UI shows the first line of prompt and of each choice as a title and the rest as a description
+      prompt: {
+        type: "string",
+        description: "Two parts separated by a newline. Line 1: a short title (2 to 6 words). Line 2 onwards, required: the full question and why it matters.",
+      },
       choices: {
         type: "array",
         items: { type: "string" },
-        description: "Optional suggestions; the user can still enter a different answer",
+        description: "Optional suggestions; the user can still enter a different answer. Each choice: first line a short label, add \"(Recommended)\" to the one you suggest, second line one sentence on its trade-off.",
       },
     },
     ["prompt"],
