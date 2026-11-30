@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { expect, test } from "bun:test"
-import { createSession, deleteSession, listProjects, listSessions, renameSession, searchSidebar, SessionRunningError, syncProjects } from "../../src/desktop/main/project-session-store"
+import { createSession, deleteSession, isSessionInAssignedProject, listProjects, listSessions, renameSession, searchSidebar, SessionRunningError, syncProjects } from "../../src/desktop/main/project-session-store"
 import { SqliteTurnStore } from "../../src/harness/session/sqlite-turn-store"
 import { configureConnection, migrate, type Db } from "../../src/infrastructure/db/sqlite"
 
@@ -12,24 +12,35 @@ function memoryDb(): Db {
   return db
 }
 
-test("listProjects keeps the backend order", () => {
+test("listProjects sorts by numeric project id, newest first", () => {
   const db = memoryDb()
-  syncProjects(db, [{ id: "9", key: "P-9", name: "Zeta" }, { id: "3", key: "P-3", name: "Alpha" }])
-  expect(listProjects(db).map((p) => p.id)).toEqual(["9", "3"])
-  syncProjects(db, [{ id: "3", key: "P-3", name: "Alpha" }, { id: "9", key: "P-9", name: "Zeta" }])
-  expect(listProjects(db).map((p) => p.id)).toEqual(["3", "9"])
+  syncProjects(db, [{ id: "9", key: "P-9", name: "Zeta" }, { id: "103", key: "P-103", name: "Alpha" }, { id: "21", key: "P-21", name: "Beta" }])
+  expect(listProjects(db).map((p) => p.id)).toEqual(["103", "21", "9"])
 })
 
 test("syncProjects upserts, unassigns missing projects and assigns them again", () => {
   const db = memoryDb()
-  syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder" }, { id: "102", key: "P-102", name: "CRM" }], 1000)
-  syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder v2" }], 2000)
+  expect(syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder" }, { id: "102", key: "P-102", name: "CRM" }], 1000)).toEqual([])
+  // Only the sync that unassigns a project reports it, for the "removed from project" notice
+  expect(syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder v2" }], 2000)).toEqual([{ id: "102", name: "CRM" }])
+  expect(syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder v2" }], 2000)).toEqual([])
   expect(listProjects(db).map((p) => [p.id, p.key, p.name, p.isAssigned, p.fetchedAt])).toEqual([
-    ["101", "P-101", "Formbuilder v2", true, 2000],
     ["102", "P-102", "CRM", false, 2000],
+    ["101", "P-101", "Formbuilder v2", true, 2000],
   ])
   syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder v2" }, { id: "102", key: "P-102", name: "CRM" }], 3000)
   expect(listProjects(db).every((p) => p.isAssigned)).toBe(true)
+})
+
+test("isSessionInAssignedProject blocks chat once the project is unassigned, and for unknown sessions", () => {
+  const db = memoryDb()
+  syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder" }, { id: "102", key: "P-102", name: "CRM" }])
+  const kept = createSession(db, "101", "/home", "Kept")
+  const removed = createSession(db, "102", "/home", "Removed")
+  syncProjects(db, [{ id: "101", key: "P-101", name: "Formbuilder" }])
+  expect(isSessionInAssignedProject(db, kept.id)).toBe(true)
+  expect(isSessionInAssignedProject(db, removed.id)).toBe(false)
+  expect(isSessionInAssignedProject(db, "missing")).toBe(false)
 })
 
 test("listSessions returns the sessions of one project, newest first", () => {

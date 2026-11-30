@@ -1,5 +1,5 @@
 // Global app-level stores
-export { useAuthStore, hasAcceptedCurrentTerms } from "./app/auth.store"
+export { useAuthStore } from "./app/auth.store"
 export {
   useDebugLogStore,
   getAppEnvironment,

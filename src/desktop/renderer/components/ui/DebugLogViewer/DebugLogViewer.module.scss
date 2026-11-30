@@ -110,6 +110,18 @@
     color: $text-primary;
     background: var(--item-hover-bg);
   }
+
+  &.metaToggleBtnActive {
+    color: #34d399;
+    border-color: rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.12);
+
+    :global([data-theme="light"]) & {
+      color: #047857;
+      border-color: rgba(5, 150, 105, 0.4);
+      background: rgba(16, 185, 129, 0.1);
+    }
+  }
 }
 
 .filterBar {
@@ -211,18 +223,86 @@
 
 .metaToggleBtn {
   flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
   border: 1px solid $border-color;
   background: transparent;
   color: $text-muted;
   font-size: 10.5px;
+  font-weight: 600;
   font-family: inherit;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 
   &:hover {
     color: $text-primary;
     background: var(--item-hover-bg);
+  }
+
+  &.btnCopy {
+    border-color: rgba(148, 163, 184, 0.35);
+    color: $text-secondary;
+
+    :global([data-theme="light"]) & {
+      border-color: #cbd5e1;
+      color: #475569;
+    }
+  }
+
+  &.btnHeaders {
+    border-color: rgba(16, 185, 129, 0.4);
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.08);
+
+    :global([data-theme="light"]) & {
+      border-color: rgba(5, 150, 105, 0.45);
+      color: #047857;
+      background: rgba(16, 185, 129, 0.08);
+    }
+
+    &:hover {
+      background: rgba(16, 185, 129, 0.16);
+    }
+  }
+
+  &.btnPayload {
+    border-color: rgba(56, 189, 248, 0.4);
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.08);
+
+    :global([data-theme="light"]) & {
+      border-color: rgba(2, 132, 199, 0.45);
+      color: #0369a1;
+      background: rgba(2, 132, 199, 0.08);
+    }
+
+    &:hover {
+      background: rgba(56, 189, 248, 0.16);
+    }
+  }
+
+  &.metaToggleBtnActive {
+    color: #ffffff;
+    border-color: #059669;
+    background: #059669;
+
+    :global([data-theme="light"]) & {
+      color: #ffffff;
+      border-color: #059669;
+      background: #059669;
+    }
+  }
+
+  &.btnPayloadActive {
+    color: #ffffff;
+    border-color: #0284c7;
+    background: #0284c7;
+
+    :global([data-theme="light"]) & {
+      color: #ffffff;
+      border-color: #0284c7;
+      background: #0284c7;
+    }
   }
 }
 
@@ -350,21 +430,92 @@
 }
 
 .badgeApi,
+.badgeReq,
+.badgeRes,
+.badgeErr,
 .badgeIpc {
-  padding: 0 5px;
+  display: inline-block;
+  padding: 1px 6px;
   border-radius: 3px;
   font-size: 10px;
   font-weight: 700;
   color: #fff;
   flex-shrink: 0;
+  margin-right: 6px;
 }
 
-.badgeApi {
+.badgeApi,
+.badgeReq {
   background: #0284c7;
+}
+
+.badgeRes {
+  background: #059669;
+}
+
+.badgeErr {
+  background: #dc2626;
 }
 
 .badgeIpc {
   background: #7c3aed;
+}
+
+.logRow {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid $border-subtle;
+  border-left: 3px solid transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.logLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  line-height: 1.45;
+}
+
+.timestamp {
+  color: $text-muted;
+  font-size: 11px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.message {
+  color: $text-primary;
+  word-break: break-word;
+}
+
+.logReq {
+  border-left-color: #0284c7;
+  background: rgba(2, 132, 199, 0.05);
+}
+
+.logIpcReq {
+  border-left-color: #7c3aed;
+  background: rgba(124, 58, 237, 0.05);
+}
+
+.logRes {
+  border-left-color: #059669;
+  background: rgba(5, 150, 105, 0.05);
+}
+
+.apiMethod {
+  font-weight: 700;
+  color: $text-primary;
+  margin-right: 6px;
+}
+
+.apiSuffix {
+  margin-left: 6px;
+  color: $text-muted;
+  font-size: 11px;
 }
 
 .msg {
@@ -382,12 +533,16 @@
 
 .meta {
   margin: 0;
-  padding: 5px 8px;
+  padding: 8px 10px;
   border-radius: 5px;
   background: rgba(0, 0, 0, 0.25);
   color: $text-secondary;
   font-size: 11px;
-  overflow-x: auto;
+  line-height: 1.45;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 
   :global([data-theme="light"]) & {
     background: #eef2f6;

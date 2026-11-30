@@ -9,6 +9,7 @@ import {
   type AuthState,
   type AuthTokenPair,
 } from "../../contracts/auth"
+import { buildLoggedHeaders } from "../../infrastructure/http/client-ip"
 import { getSystemDispatcher } from "../../infrastructure/http/system-ca"
 import { logger } from "../../infrastructure/logging/logger"
 import { AuthSessionStore } from "./auth-session-store"
@@ -142,14 +143,18 @@ export class AuthService {
   private async requestTokenPair(path: string, body: unknown): Promise<AuthTokenPair> {
     const startedAt = Date.now()
     const url = `${this.requireApiBase()}${path}`
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    }
     // Authentication payloads contain passwords and refresh tokens; never include them in logs.
-    logger.apiRequest("POST", url)
+    logger.apiRequest("POST", url, { headers: buildLoggedHeaders(headers) })
 
     let response: Awaited<ReturnType<typeof undiciFetch>>
     try {
       response = await this.fetchImpl(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
         dispatcher: getSystemDispatcher(),
@@ -190,11 +195,14 @@ export class AuthService {
   private async requestLogout(accessToken: string): Promise<boolean> {
     const startedAt = Date.now()
     const url = `${this.requireApiBase()}/auth/logout`
-    logger.apiRequest("POST", url)
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${accessToken}`,
+    }
+    logger.apiRequest("POST", url, { headers: buildLoggedHeaders(headers) })
     try {
       const response = await this.fetchImpl(url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers,
         signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
         dispatcher: getSystemDispatcher(),
       })

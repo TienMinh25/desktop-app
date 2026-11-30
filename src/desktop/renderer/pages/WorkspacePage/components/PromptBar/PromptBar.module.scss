@@ -837,6 +837,16 @@
   margin-bottom: 4px;
 }
 
+.modelListItems {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+  @include custom-scrollbar;
+}
+
 .modelOptionItem {
   padding: 7px 9px;
   border-radius: 7px;
