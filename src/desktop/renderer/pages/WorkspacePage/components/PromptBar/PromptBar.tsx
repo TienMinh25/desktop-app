@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react"
 import type { ApprovalMode } from "../../../../../../contracts/permissions"
 import { useClickOutside } from "../../../../hooks/useClickOutside"
-import { useChatStore, useProjectStore, usePromptSettingsStore } from "../../../../stores"
+import { toast, useChatStore, useProjectStore, usePromptSettingsStore } from "../../../../stores"
 import { ApprovalModeMenu } from "./components/ApprovalModeMenu"
 import { FolderSelectorMenu } from "./components/FolderSelectorMenu"
 import { FullAccessModal } from "./components/FullAccessModal"
@@ -11,6 +11,9 @@ import styles from "./PromptBar.module.scss"
 
 export function PromptBar() {
   const [promptText, setPromptText] = useState("")
+  const modelOptions = usePromptSettingsStore((state) => state.modelOptions)
+  const isModelCatalogLoading = usePromptSettingsStore((state) => state.isModelCatalogLoading)
+  const modelCatalogError = usePromptSettingsStore((state) => state.modelCatalogError)
   const selectedModel = usePromptSettingsStore((state) => state.selectedModel)
   const selectedEffort = usePromptSettingsStore((state) => state.selectedEffort)
   const approvalMode = usePromptSettingsStore((state) => state.approvalMode)
@@ -18,6 +21,7 @@ export function PromptBar() {
   const selectedFolder = usePromptSettingsStore((state) => state.selectedFolder)
   const recentFolders = usePromptSettingsStore((state) => state.recentFolders)
   const {
+    loadModelCatalog,
     setSelectedModel,
     setSelectedEffort,
     setApprovalMode,
@@ -54,6 +58,11 @@ export function PromptBar() {
   const submitPrompt = async () => {
     const prompt = promptText.trim()
     if (!prompt || isCreatingSessionRef.current) return
+    // The chat API rejects a model outside the catalog, stop before creating a session
+    if (!modelOptions.some((model) => model.name === selectedModel)) {
+      toast.error(modelCatalogError ? `Could not load models: ${modelCatalogError}` : "Select a model first")
+      return
+    }
 
     let targetSessionId = activeSessionId
     if (!targetSessionId) {
@@ -187,6 +196,10 @@ export function PromptBar() {
 
             <div className={styles.toolbarActions}>
               <ModelEffortSelector
+                modelOptions={modelOptions}
+                isModelCatalogLoading={isModelCatalogLoading}
+                modelCatalogError={modelCatalogError}
+                onRetryModelCatalog={() => void loadModelCatalog()}
                 selectedModel={selectedModel}
                 selectedEffort={selectedEffort}
                 onSelectModel={setSelectedModel}

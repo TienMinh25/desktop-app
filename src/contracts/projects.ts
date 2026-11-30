@@ -30,11 +30,15 @@ export interface SessionRow {
   updatedAt: number
 }
 
+export type RemovedProject = Pick<ProjectRow, "id" | "name">
+
 // syncedAt is null until the first successful sync of this app run
 export interface ProjectsListResult {
   projects: ProjectRow[]
   syncedAt: number | null
   error: string | null
+  // Only in the broadcast right after the sync that unassigned them, empty otherwise
+  removedProjects: RemovedProject[]
 }
 
 // Ids of assigned projects whose name matches and sessions whose title matches

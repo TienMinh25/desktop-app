@@ -1,4 +1,4 @@
-import type { ProjectsListResult, SessionRow } from "../../../../contracts/projects"
+import type { ProjectsListResult, RemovedProject, SessionRow } from "../../../../contracts/projects"
 import { formatGeneralErrorMessage } from "../../utils/error-message"
 import { toast } from "../app/toast.store"
 import { createAppStore } from "../create-store"
@@ -14,6 +14,8 @@ const PROJECT_ACTIONS = {
   TOGGLE_EXPAND: "projects/toggleExpand",
   RENAME_SESSION: "projects/renameSession",
   DELETE_SESSION: "projects/deleteSession",
+  REMOVED: "projects/removed",
+  DISMISS_REMOVED: "projects/dismissRemoved",
   RESET: "projects/reset",
 } as const
 
@@ -51,6 +53,8 @@ interface ProjectStoreState {
   sessions: ChatSession[]
   activeSessionId: string | null
   expandedProjects: Record<string, boolean>
+  // Projects the user was just removed from, waiting for the notice to be dismissed
+  removedProjects: RemovedProject[]
 
   actions: {
     initProjects: () => () => void
@@ -61,6 +65,7 @@ interface ProjectStoreState {
     createSessionForPrompt: (projectId: string, prompt: string) => Promise<string | null>
     renameSession: (sessionId: string, title: string) => Promise<void>
     deleteSession: (sessionId: string) => Promise<boolean>
+    dismissRemovedProjects: () => void
     reset: () => void
   }
 }
@@ -73,6 +78,7 @@ const INITIAL_PROJECT_STATE = {
   sessions: [] as ChatSession[],
   activeSessionId: null as string | null,
   expandedProjects: {} as Record<string, boolean>,
+  removedProjects: [] as RemovedProject[],
 }
 
 export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore", (set, get) => {
@@ -152,6 +158,13 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
       }
 
       const unsubscribe = window.desktop.subscribeProjectsChanged((result) => {
+        if (result.removedProjects.length > 0) {
+          set(
+            (state) => ({ removedProjects: [...state.removedProjects, ...result.removedProjects] }),
+            false,
+            PROJECT_ACTIONS.REMOVED,
+          )
+        }
         void apply(result).catch(fail)
       })
       void window.desktop.listProjects().then(apply).catch(fail)
@@ -289,6 +302,8 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
       }
       return true
     },
+
+    dismissRemovedProjects: () => set({ removedProjects: [] }, false, PROJECT_ACTIONS.DISMISS_REMOVED),
 
     reset: () => set(INITIAL_PROJECT_STATE, false, PROJECT_ACTIONS.RESET),
     },

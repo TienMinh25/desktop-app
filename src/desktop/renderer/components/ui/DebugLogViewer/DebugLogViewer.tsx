@@ -8,8 +8,12 @@ import {
 } from "../../../stores"
 import {
   buildLocalStoreSnapshots,
+  extractApiHeaders,
   formatLogEntryText,
+  formatMetaForDisplay,
   isImportantLog,
+  resolveLogRowView,
+  type LogBadgeTone,
   type StoreSnapshotItem,
 } from "../../../utils/debug-log"
 import styles from "./DebugLogViewer.module.scss"
@@ -17,6 +21,99 @@ import styles from "./DebugLogViewer.module.scss"
 type FilterKind = "important" | "all" | "api" | "ipc" | "error" | "stores"
 
 const DEBUG_SYNC_CHANNEL = DEBUG_LOG_CONFIG.SYNC_CHANNEL
+
+const BADGE_CLASS_BY_TONE: Record<LogBadgeTone, string> = {
+  req: styles.badgeReq ?? "",
+  res: styles.badgeRes ?? "",
+  "ipc-req": styles.badgeIpc ?? "",
+  err: styles.badgeErr ?? "",
+  api: styles.badgeApi ?? "",
+  ipc: styles.badgeIpc ?? "",
+}
+
+const ROW_CLASS_BY_TONE: Partial<Record<LogBadgeTone, string>> = {
+  req: styles.logReq,
+  res: styles.logRes,
+  "ipc-req": styles.logIpcReq,
+}
+
+function LogEntryRow({
+  entry,
+  isMetaExpanded,
+  isHeadersExpanded,
+  isCopied,
+  onCopy,
+  onToggleHeaders,
+  onToggleMeta,
+}: {
+  entry: DebugLogEntry
+  isMetaExpanded: boolean
+  isHeadersExpanded: boolean
+  isCopied: boolean
+  onCopy: () => void
+  onToggleHeaders: () => void
+  onToggleMeta: () => void
+}) {
+  const view = resolveLogRowView(entry)
+  const headers = entry.category === "api" ? extractApiHeaders(entry.meta) : null
+  const hasMeta = entry.meta !== undefined
+  const rowToneClass = ROW_CLASS_BY_TONE[view.badgeTone] ?? ""
+
+  return (
+    <div
+      className={`${styles.logRow} ${rowToneClass} ${entry.level === "error" ? styles.logError : ""}`}
+    >
+      <div className={styles.logLine}>
+        <span className={styles.timestamp}>{entry.timestamp}</span>
+        <span className={BADGE_CLASS_BY_TONE[view.badgeTone]}>{view.badgeLabel}</span>
+        {view.method && <span className={styles.apiMethod}>{view.method}</span>}
+        <span className={styles.message} title={view.tooltip}>
+          {view.primaryText}
+        </span>
+        {view.suffix && <span className={styles.apiSuffix}>{view.suffix}</span>}
+        <span className={styles.logLineActions}>
+          <button
+            type="button"
+            className={`${styles.metaToggleBtn} ${styles.btnCopy}`}
+            onClick={onCopy}
+            title="Copy this request/response log"
+          >
+            {isCopied ? "Copied" : "Copy"}
+          </button>
+          {headers && (
+            <button
+              type="button"
+              className={`${styles.metaToggleBtn} ${styles.btnHeaders} ${
+                isHeadersExpanded ? styles.metaToggleBtnActive : ""
+              }`}
+              onClick={onToggleHeaders}
+              title="Show or hide request headers"
+            >
+              {isHeadersExpanded ? "Hide Headers" : "Headers"}
+            </button>
+          )}
+          {hasMeta && (
+            <button
+              type="button"
+              className={`${styles.metaToggleBtn} ${styles.btnPayload} ${
+                isMetaExpanded ? styles.btnPayloadActive : ""
+              }`}
+              onClick={onToggleMeta}
+            >
+              {isMetaExpanded ? "Hide" : "Payload"}
+            </button>
+          )}
+        </span>
+      </div>
+      {headers && isHeadersExpanded && (
+        <pre className={styles.meta}>{JSON.stringify(headers, null, 2)}</pre>
+      )}
+      {hasMeta && isMetaExpanded && (
+        <pre className={styles.meta}>{formatMetaForDisplay(entry.meta)}</pre>
+      )}
+    </div>
+  )
+}
 
 function StoreStateInspector({ snapshots }: { snapshots: StoreSnapshotItem[] }) {
   const [expandedStore, setExpandedStore] = useState<string | null>("AuthStore")
@@ -79,6 +176,7 @@ function DebugLogPanel({
   const [searchQuery, setSearchQuery] = useState("")
   const [showResponses, setShowResponses] = useState(false)
   const [toggledIds, setToggledIds] = useState<Record<string, boolean>>({})
+  const [toggledHeadersIds, setToggledHeadersIds] = useState<Record<string, boolean>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -90,6 +188,10 @@ function DebugLogPanel({
 
   const toggleEntryMeta = (id: string, currentlyExpanded: boolean) => {
     setToggledIds((prev) => ({ ...prev, [id]: !currentlyExpanded }))
+  }
+
+  const toggleEntryHeaders = (id: string, currentlyExpanded: boolean) => {
+    setToggledHeadersIds((prev) => ({ ...prev, [id]: !currentlyExpanded }))
   }
 
   const normalizedQuery = searchQuery.trim().toLowerCase()
@@ -270,47 +372,19 @@ function DebugLogPanel({
           </div>
         ) : (
           filtered.map((entry) => {
-            const hasMeta = entry.meta !== undefined
             const isMetaExpanded = toggledIds[entry.id] ?? showResponses
+            const isHeadersExpanded = Boolean(toggledHeadersIds[entry.id])
             return (
-              <div
+              <LogEntryRow
                 key={entry.id}
-                className={`${styles.logRow} ${entry.level === "error" ? styles.logError : ""}`}
-              >
-                <div className={styles.logLine}>
-                  <span className={styles.timestamp}>{entry.timestamp}</span>
-                  <span className={entry.category === "api" ? styles.badgeApi : styles.badgeIpc}>
-                    {entry.category.toUpperCase()}
-                  </span>
-                  <span className={styles.message}>{entry.message}</span>
-                  <span className={styles.logLineActions}>
-                    <button
-                      type="button"
-                      className={styles.metaToggleBtn}
-                      onClick={() => handleCopyEntry(entry)}
-                      title="Copy this request/response log"
-                    >
-                      {copiedId === entry.id ? "Copied" : "Copy"}
-                    </button>
-                    {hasMeta && (
-                      <button
-                        type="button"
-                        className={styles.metaToggleBtn}
-                        onClick={() => toggleEntryMeta(entry.id, isMetaExpanded)}
-                      >
-                        {isMetaExpanded ? "Hide" : "Payload"}
-                      </button>
-                    )}
-                  </span>
-                </div>
-                {hasMeta && isMetaExpanded && (
-                  <pre className={styles.meta}>
-                    {typeof entry.meta === "string"
-                      ? entry.meta
-                      : JSON.stringify(entry.meta, null, 2)}
-                  </pre>
-                )}
-              </div>
+                entry={entry}
+                isMetaExpanded={isMetaExpanded}
+                isHeadersExpanded={isHeadersExpanded}
+                isCopied={copiedId === entry.id}
+                onCopy={() => handleCopyEntry(entry)}
+                onToggleHeaders={() => toggleEntryHeaders(entry.id, isHeadersExpanded)}
+                onToggleMeta={() => toggleEntryMeta(entry.id, isMetaExpanded)}
+              />
             )
           })
         )}

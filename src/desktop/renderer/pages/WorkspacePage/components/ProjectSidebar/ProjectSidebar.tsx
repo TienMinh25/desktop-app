@@ -158,6 +158,8 @@ export function ProjectSidebar() {
                 ? projectSessions.slice(0, SIDEBAR_TREE_CONFIG.DEFAULT_VISIBLE_SESSIONS)
                 : projectSessions
 
+            const displayProjectName = project.key ? `[${project.key}] ${project.name}` : project.name
+
             return (
               <section
                 key={project.id}
@@ -212,8 +214,18 @@ export function ProjectSidebar() {
                         />
                       </svg>
                     )}
-                    <span className={styles.projectName}>
-                      {splitHighlightParts(project.name, query).map((part, idx) =>
+                    <span
+                      className={styles.projectName}
+                      onMouseEnter={(e) => {
+                        const el = e.currentTarget
+                        if (el.scrollWidth > el.clientWidth) {
+                          el.title = displayProjectName
+                        } else {
+                          el.removeAttribute("title")
+                        }
+                      }}
+                    >
+                      {splitHighlightParts(displayProjectName, query).map((part, idx) =>
                         part.isMatch ? (
                           <mark key={idx} className={styles.searchMark}>
                             {part.text}

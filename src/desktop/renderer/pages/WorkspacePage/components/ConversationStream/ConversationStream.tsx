@@ -1,5 +1,6 @@
 import { useState } from "react"
 import type { TodoItem } from "../../../../../../contracts/todos"
+import { MarkdownRenderer } from "../../../../components/ui/MarkdownRenderer/MarkdownRenderer"
 import { splitTitleAndBody } from "../../../../utils/text"
 import styles from "./ConversationStream.module.scss"
 
@@ -99,9 +100,11 @@ export function ConversationStream({
         <div className={styles.msgUserBubble}>{userPrompt}</div>
       </div>
       <div className={styles.msgAiRow}>
-        <div className={styles.assistantCopyText}>
-          {assistantText || (isStreaming ? "Thinking…" : "")}
-        </div>
+        {assistantText ? (
+          <MarkdownRenderer content={assistantText} />
+        ) : isStreaming ? (
+          <div className={styles.agentStatusLine}>Thinking…</div>
+        ) : null}
         {isStreaming && <div className={styles.agentStatusLine}>Generating response…</div>}
         {toolStatus && <div className={styles.agentStatusLine}>{toolStatus}</div>}
         {permission && <section className={styles.permissionCard}>

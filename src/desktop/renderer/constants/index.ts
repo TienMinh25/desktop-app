@@ -22,15 +22,6 @@ export const APP_CONFIG = {
   SUPPORT_EMAIL: "support@ccodex.com",
 } as const
 
-export const MODEL_OPTIONS = [
-  { name: "6 Luna", description: "Fast, advanced reasoning" },
-  { name: "5.6 Terra", description: "Balanced daily coding" },
-  { name: "5.6 Luna", description: "High-accuracy agentic tasks" },
-  { name: "GPT-5 (Azure OpenAI)", description: "Enterprise default deployment" },
-] as const
-
-export const DEFAULT_MODEL = MODEL_OPTIONS[0].name
-
 export const REASONING_EFFORTS = ["Low", "Medium", "High", "Max"] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 export const DEFAULT_EFFORT: ReasoningEffort = "Medium"

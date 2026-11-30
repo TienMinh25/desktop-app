@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent } from "react"
+import type { ModelCatalogItem } from "../../../../../../../contracts/model-catalog"
 import {
-  MODEL_OPTIONS,
   PROMPT_SLIDER_CONFIG,
   REASONING_EFFORTS,
   type ReasoningEffort,
@@ -14,6 +14,10 @@ const { THUMB_SIZE_PX: SLIDER_THUMB_SIZE_PX, THUMB_RADIUS_PX: SLIDER_THUMB_RADIU
   PROMPT_SLIDER_CONFIG
 
 interface ModelEffortSelectorProps {
+  modelOptions: ReadonlyArray<ModelCatalogItem>
+  isModelCatalogLoading: boolean
+  modelCatalogError: string | null
+  onRetryModelCatalog: () => void
   selectedModel: string
   selectedEffort: ReasoningEffort
   onSelectModel: (model: string) => void
@@ -21,6 +25,10 @@ interface ModelEffortSelectorProps {
 }
 
 export function ModelEffortSelector({
+  modelOptions,
+  isModelCatalogLoading,
+  modelCatalogError,
+  onRetryModelCatalog,
   selectedModel,
   selectedEffort,
   onSelectModel,
@@ -68,7 +76,7 @@ export function ModelEffortSelector({
           setActiveTab("effort")
         }}
       >
-        <span>{selectedModel}</span>
+        <span>{selectedModel || "Select model"}</span>
         <span className={styles.selectedEffortBadge}>{selectedEffort}</span>
         <svg width="10" height="10" viewBox="0 0 16 16" fill="none" className={styles.chevronIcon}>
           <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -156,28 +164,56 @@ export function ModelEffortSelector({
                   ← Effort
                 </button>
               </div>
-              <div className={styles.modelListSubtitle}>Recommended set of models</div>
+              <div className={styles.modelListSubtitle}>
+                {modelCatalogError ? (
+                  <>
+                    Could not load models: {modelCatalogError}{" "}
+                    <button
+                      type="button"
+                      className={styles.backToEffortButton}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onRetryModelCatalog()
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </>
+                ) : isModelCatalogLoading && modelOptions.length === 0 ? (
+                  "Loading models…"
+                ) : modelOptions.length === 0 ? (
+                  "No models are enabled"
+                ) : (
+                  "Recommended set of models"
+                )}
+              </div>
 
-              {MODEL_OPTIONS.map((modelOption) => {
-                const isSelected = selectedModel === modelOption.name
-                return (
-                  <div
-                    key={modelOption.name}
-                    className={`${styles.modelOptionItem} ${isSelected ? styles.selected : ""}`}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onSelectModel(modelOption.name)
-                      setActiveTab("effort")
-                    }}
-                  >
-                    <div>
-                      <div>{modelOption.name}</div>
-                      <div className={styles.modelOptionDescription}>{modelOption.description}</div>
+              <div className={styles.modelListItems}>
+                {modelOptions.map((modelOption) => {
+                  const isSelected = selectedModel === modelOption.name
+                  return (
+                    <div
+                      key={modelOption.id}
+                      className={`${styles.modelOptionItem} ${isSelected ? styles.selected : ""}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onSelectModel(modelOption.name)
+                        setActiveTab("effort")
+                      }}
+                    >
+                      <div>
+                        <div>{modelOption.name}</div>
+                        {modelOption.description && (
+                          <div className={styles.modelOptionDescription}>
+                            {modelOption.description}
+                          </div>
+                        )}
+                      </div>
+                      {isSelected && <span>✓</span>}
                     </div>
-                    {isSelected && <span>✓</span>}
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
             </div>
           )}
         </div>

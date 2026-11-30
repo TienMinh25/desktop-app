@@ -8,10 +8,7 @@ export function NoProjectPage() {
 
   const sidebarContent = (
     <div className={styles.sidebarSection}>
-      <div className={styles.brand}>
-        <span className={styles.brandGlyph}>C</span>
-        <span>C-CodeX</span>
-      </div>
+      <div className={styles.brand}>C-CodeX</div>
       <div className={styles.accessState}>
         <span className={styles.accessDot} />
         Account active

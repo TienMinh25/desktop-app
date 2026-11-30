@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto"
-import type { ProjectRow, SessionRow, SidebarSearchResult } from "../../contracts/projects"
+import type { ProjectRow, RemovedProject, SessionRow, SidebarSearchResult } from "../../contracts/projects"
 import type { Db } from "../../infrastructure/db/sqlite"
 
-// Backend list is the source of truth for assignment and order, missing projects get is_assigned = 0
+// Backend list is the source of truth for assignment, missing projects get is_assigned = 0
 // Call only with a successful response, an empty list unassigns every project
-export function syncProjects(db: Db, projects: Pick<ProjectRow, "id" | "key" | "name">[], now = Date.now()): void {
+// Returns the projects this sync unassigned, the app tells the user they were removed
+export function syncProjects(db: Db, projects: Pick<ProjectRow, "id" | "key" | "name">[], now = Date.now()): RemovedProject[] {
   const list = JSON.stringify(projects)
-  db.transaction(() => {
+  return db.transaction(() => {
     // One statement for the whole list, json_each key is the position in the backend response
     db.prepare(`
       INSERT INTO projects (id, key, name, is_assigned, sort_order, fetched_at)
@@ -14,9 +15,10 @@ export function syncProjects(db: Db, projects: Pick<ProjectRow, "id" | "key" | "
       FROM json_each(?) AS p WHERE true
       ON CONFLICT (id) DO UPDATE SET key = excluded.key, name = excluded.name, is_assigned = 1,
         sort_order = excluded.sort_order, fetched_at = excluded.fetched_at`).run(now, list)
-    db.prepare(`
+    return db.prepare(`
       UPDATE projects SET is_assigned = 0, fetched_at = ?
-      WHERE is_assigned = 1 AND id NOT IN (SELECT json_extract(value, '$.id') FROM json_each(?))`).run(now, list)
+      WHERE is_assigned = 1 AND id NOT IN (SELECT json_extract(value, '$.id') FROM json_each(?))
+      RETURNING id, name`).all(now, list) as RemovedProject[]
   }).immediate()
 }
 
@@ -24,9 +26,16 @@ export function listProjects(db: Db): ProjectRow[] {
   const rows = db.prepare(`
     SELECT id, key, name, is_assigned AS isAssigned, fetched_at AS fetchedAt
     FROM projects
-    ORDER BY sort_order`).all() as Array<Omit<ProjectRow, "isAssigned"> & { isAssigned: number }>
+    ORDER BY CAST(id AS INTEGER) DESC`).all() as Array<Omit<ProjectRow, "isAssigned"> & { isAssigned: number }>
   // SQLite has no boolean type, the column holds 0 or 1
   return rows.map((row) => ({ ...row, isAssigned: row.isAssigned === 1 }))
+}
+
+// Gate for chat: false when the session is unknown or its project was unassigned by the last sync
+export function isSessionInAssignedProject(db: Db, sessionId: string): boolean {
+  return db.prepare(`
+    SELECT 1 FROM sessions AS s JOIN projects AS p ON p.id = s.project_id
+    WHERE s.id = ? AND p.is_assigned = 1`).get(sessionId) != null
 }
 
 // Sidebar list only, messages load when a session is opened

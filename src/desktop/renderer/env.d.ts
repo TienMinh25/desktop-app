@@ -2,9 +2,16 @@
 import type { HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import type { McpConnectorItem, McpListServersParams, McpListServersResponse } from "../../contracts/mcp-registry"
+import type { ModelCatalogItem } from "../../contracts/model-catalog"
 import type { AppUpdaterState } from "../../contracts/updater"
 import type { LspServerStatus, LspSettings } from "../../contracts/lsp"
 import type { AuthState } from "../../contracts/auth"
+import type {
+  ActiveTerm,
+  ConsentRecord,
+  ConsentStatusData,
+  SubmitConsentRequest,
+} from "../../contracts/consents"
 import type { ProjectsListResult, SessionRow, SidebarSearchResult } from "../../contracts/projects"
 
 declare global {
@@ -22,9 +29,13 @@ declare global {
     getAuthState: () => Promise<AuthState>
     login: (username: string, password: string) => Promise<AuthState>
     logout: () => Promise<{ remoteLogoutSucceeded: boolean }>
+    getConsentStatus: (language?: string) => Promise<ConsentStatusData>
+    getActiveTerms: (params?: { language?: string; type?: "mandatory" | "optional" }) => Promise<ActiveTerm[]>
+    submitConsent: (payload: SubmitConsentRequest) => Promise<ConsentRecord>
     subscribeAuthState: (listener: (state: AuthState) => void) => () => void
     listMcpServers: (params?: McpListServersParams) => Promise<McpListServersResponse>
     getMcpServerVersion: (serverName: string, version?: string) => Promise<McpConnectorItem>
+    listModelCatalog: () => Promise<ModelCatalogItem[]>
     listLspServers: () => Promise<LspServerStatus[]>
     rescanLspServers: () => Promise<LspServerStatus[]>
     saveLspSettings: (settings: LspSettings) => Promise<LspServerStatus[]>

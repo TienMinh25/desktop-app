@@ -1,6 +1,12 @@
 import { useEffect } from "react"
 import { MainLayout } from "../../components/layout/MainLayout/MainLayout"
-import { toast, useChatStore, useCustomizeStore, useProjectStore } from "../../stores"
+import {
+  toast,
+  useChatStore,
+  useCustomizeStore,
+  useProjectStore,
+  usePromptSettingsStore,
+} from "../../stores"
 import { ConversationStream } from "./components/ConversationStream/ConversationStream"
 import { CustomizePanel } from "./components/CustomizePanel/CustomizePanel"
 import { ProjectSidebar } from "./components/ProjectSidebar/ProjectSidebar"
@@ -20,6 +26,7 @@ export function WorkspacePage() {
   const isCustomizeOpen = useCustomizeStore((state) => state.isOpen)
   const hasEnabledLspServer = useCustomizeStore((state) => state.hasEnabledLspServer)
   const { openCustomize, refreshLspStatus } = useCustomizeStore((state) => state.actions)
+  const loadModelCatalog = usePromptSettingsStore((state) => state.actions.loadModelCatalog)
 
   const activeSession = sessions.find(
     (s) => s.id === activeSessionId && s.projectId === selectedProjectId,
@@ -33,7 +40,8 @@ export function WorkspacePage() {
 
   useEffect(() => {
     void refreshLspStatus()
-  }, [refreshLspStatus])
+    void loadModelCatalog()
+  }, [refreshLspStatus, loadModelCatalog])
 
   const turn = activeSessionId === null ? undefined : turns[String(activeSessionId)]
   const activeQueue = activeSessionId === null ? [] : queuedPrompts[String(activeSessionId)] ?? []

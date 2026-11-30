@@ -14,7 +14,6 @@ import { LoginPage } from "./pages/LoginPage/LoginPage"
 import { NoProjectPage } from "./pages/NoProjectPage/NoProjectPage"
 import { WorkspacePage } from "./pages/WorkspacePage/WorkspacePage"
 import {
-  hasAcceptedCurrentTerms,
   toast,
   useAuthStore,
   useChatStore,
@@ -29,7 +28,8 @@ import { installDesktopBridgeInterceptor } from "./utils/ipc-interceptor"
 
 // Mounts on every sign-in, so project sync & chat runtime reset cleanly per session
 function SignedInApp() {
-  const { initProjects, reset: resetProjects } = useProjectStore((state) => state.actions)
+  const { initProjects, dismissRemovedProjects, reset: resetProjects } = useProjectStore((state) => state.actions)
+  const removedProjects = useProjectStore((state) => state.removedProjects)
   const { reset: resetChat } = useChatStore((state) => state.actions)
   const { reset: resetCustomize } = useCustomizeStore((state) => state.actions)
   const isLoaded = useProjectStore((state) => state.isLoaded)
@@ -46,16 +46,29 @@ function SignedInApp() {
     }
   }, [initProjects, resetProjects, resetChat, resetCustomize])
 
-  if (isLoaded && !loadError && assignedProjects.length === 0) {
-    return <NoProjectPage />
-  }
-  return <WorkspacePage />
+  return (
+    <>
+      {isLoaded && !loadError && assignedProjects.length === 0 ? <NoProjectPage /> : <WorkspacePage />}
+      {/* Here, not in WorkspacePage, so it also shows when the last project is gone */}
+      {removedProjects.length > 0 && (
+        <ConfirmModal
+          title="Removed from project"
+          message={`You've been removed from ${removedProjects.map((project) => project.name).join(", ")}. Please contact your Project Manager (PM) for further assistance.`}
+          confirmLabel="OK"
+          cancelLabel={null}
+          onConfirm={dismissRemovedProjects}
+          onCancel={dismissRemovedProjects}
+        />
+      )}
+    </>
+  )
 }
 
 function AppContent() {
   const authState = useAuthStore((state) => state.authState)
   const isAuthLoading = useAuthStore((state) => state.isAuthLoading)
-  useAuthStore((state) => state.termsRevision)
+  const consentStatus = useAuthStore((state) => state.consentStatus)
+  const isConsentLoading = useAuthStore((state) => state.isConsentLoading)
   const isSignOutConfirmOpen = useAuthStore((state) => state.isSignOutConfirmOpen)
   const { initAuth, confirmSignOut, closeSignOutConfirm } = useAuthStore((state) => state.actions)
 
@@ -95,15 +108,16 @@ function AppContent() {
     return unsubscribe
   }, [])
 
+  const isCheckingAuthOrConsent = isAuthLoading || (Boolean(authState?.authenticated) && isConsentLoading)
   const needsTermsAcceptance = Boolean(
-    authState?.authenticated && !hasAcceptedCurrentTerms(authState.username),
+    authState?.authenticated && consentStatus && !consentStatus.can_continue,
   )
 
   return (
     <div className={styles.appWindow}>
       <TitleBar title={APP_CONFIG.APP_TITLE} />
       <div className={styles.viewStage}>
-        {isAuthLoading ? (
+        {isCheckingAuthOrConsent ? (
           <div className={styles.authLoading} role="status">Checking sign-in status…</div>
         ) : !authState?.authenticated || needsTermsAcceptance ? (
           <LoginPage showTermsModal={needsTermsAcceptance} />
