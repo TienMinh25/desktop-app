@@ -2,6 +2,7 @@ import { Agent, fetch as undiciFetch, Headers as UndiciHeaders } from "undici"
 import type { HeadersInit, RequestInfo, RequestInit, Response } from "undici-types"
 import { API_RESPONSE_CODES, parseApiErrorEnvelope } from "../../contracts/api-response"
 import { logger } from "../logging/logger"
+import { buildLoggedHeaders } from "./client-ip"
 import { getSystemCaCertificates } from "./system-ca"
 
 export interface AuthTokenProvider {
@@ -67,7 +68,10 @@ export class BackendHttpClient {
     requestHeaders.set("Content-Type", "application/json")
     const url = resolveBackendUrl(this.backendOrigin, path)
     const startedAt = Date.now()
-    logger.apiRequest("POST", url)
+    const loggedHeaders = buildLoggedHeaders(requestHeaders, {
+      hasAuthorization: !isPublicAuthPath(new URL(url).pathname),
+    })
+    logger.apiRequest("POST", url, { headers: loggedHeaders })
     try {
       const response = await this.fetchImpl(url, {
         method: "POST",
@@ -76,7 +80,10 @@ export class BackendHttpClient {
         signal,
         dispatcher: this.dispatcher,
       })
-      logger.apiResponse("POST", url, response.status, Date.now() - startedAt)
+      logger.apiResponse("POST", url, response.status, Date.now() - startedAt, {
+        status: response.status,
+        streaming: true,
+      })
       return response
     } catch (error) {
       logger.apiError("POST", url, error, Date.now() - startedAt)
@@ -93,13 +100,15 @@ export class BackendHttpClient {
     const url = resolveBackendUrl(this.backendOrigin, path)
     const method = init.method ?? "GET"
     const startedAt = Date.now()
-    logger.apiRequest(method, url)
+    const loggedHeaders = buildLoggedHeaders(init.headers as HeadersInit | undefined, {
+      hasAuthorization: !isPublicAuthPath(new URL(url).pathname),
+    })
+    logger.apiRequest(method, url, { headers: loggedHeaders })
     try {
       const response = await this.fetchImpl(url, {
         dispatcher: this.dispatcher,
         ...init,
       })
-      logger.apiResponse(method, url, response.status, Date.now() - startedAt)
       if (!response.ok) {
         const rawText = await response.text()
         let parsedBody: unknown = null
@@ -108,13 +117,16 @@ export class BackendHttpClient {
         } catch {
           // Non-JSON response
         }
+        logger.apiResponse(method, url, response.status, Date.now() - startedAt, parsedBody ?? rawText)
         const apiError = parseApiErrorEnvelope(parsedBody)
         if (response.status >= 500 || apiError.code === API_RESPONSE_CODES.INTERNAL_ERROR) {
           throw new Error(apiError.message || `Service temporarily unavailable (${response.status})`)
         }
         throw new Error(apiError.message || `Backend API returned ${response.status}: ${rawText}`)
       }
-      return await response.json() as T
+      const data = await response.json() as T
+      logger.apiResponse(method, url, response.status, Date.now() - startedAt, data)
+      return data
     } catch (error) {
       logger.apiError(method, url, error, Date.now() - startedAt)
       throw error

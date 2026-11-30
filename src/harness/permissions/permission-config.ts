@@ -10,7 +10,7 @@ const PermissionRuleSchema = z.object({
   tool: z.union([z.literal("*"), z.string()]),
   pattern: z.string(),
   decision: z.enum(["allow", "ask", "deny"]),
-}).passthrough()
+}).loose()
 
 const PermissionRulesSchema = z.array(PermissionRuleSchema)
 

@@ -1,19 +1,42 @@
-import type { HarnessTool } from "../agent/tool-registry"
-import type { ResolvedPath } from "../execution/execution-environment"
-import { definition, objectArgs, permissionRequest, stringArg } from "./tool-utils"
+import type { HarnessTool } from "../agent/tool-registry";
+import type { ResolvedPath } from "../execution/execution-environment";
+import { definition, objectArgs, permissionRequest, stringArg } from "./tool-utils";
 
 export const writeTool: HarnessTool = {
-  definition: definition("write", "Create or replace a UTF-8 text file of any extension, creating missing parent directories as needed. Requires approval.", { path: { type: "string" }, content: { type: "string" } }, ["path", "content"]),
+  definition: definition(
+    "write",
+    "Create a UTF-8 text file or replace the entire contents of an existing file. The path may be workspace-relative or absolute, including outside the workspace. Missing parent directories are created as needed. For a targeted change to an existing file, prefer edit. This tool writes text only, not binary. Permission may be requested depending on policy.",
+    {
+      path: { type: "string", description: "Destination path, workspace-relative or absolute" },
+      content: {
+        type: "string",
+        description: "Complete UTF-8 text to write; replaces the entire file",
+      },
+    },
+    ["path", "content"],
+  ),
   async prepare(value, context) {
-    const args = objectArgs(value), target = stringArg(args, "path")
-    if (typeof args.content !== "string") throw new Error("content must be a string")
-    const resolved = await context.environment.resolvePath(target, true)
-    return { permissionRequests: [permissionRequest("write", "create or replace a file", resolved.path, resolved.insideWorkspace)], data: resolved }
+    const args = objectArgs(value),
+      target = stringArg(args, "path");
+    if (typeof args.content !== "string") throw new Error("content must be a string");
+    const resolved = await context.environment.resolvePath(target, true);
+    return {
+      permissionRequests: [
+        permissionRequest(
+          "write",
+          "create or replace a file",
+          resolved.path,
+          resolved.insideWorkspace,
+        ),
+      ],
+      data: resolved,
+    };
   },
   async execute(value, context, prepared) {
-    const args = objectArgs(value), resolved = prepared as ResolvedPath
-    const content = args.content as string
-    await context.environment.writeTextFile(resolved.path, content)
-    return `Wrote ${resolved.path} (${Buffer.byteLength(content, "utf8")} bytes)`
+    const args = objectArgs(value),
+      resolved = prepared as ResolvedPath;
+    const content = args.content as string;
+    await context.environment.writeTextFile(resolved.path, content);
+    return `Wrote ${resolved.path} (${Buffer.byteLength(content, "utf8")} bytes)`;
   },
-}
+};

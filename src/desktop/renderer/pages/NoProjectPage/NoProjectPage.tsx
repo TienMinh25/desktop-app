@@ -4,14 +4,11 @@ import { useAuthStore } from "../../stores"
 import styles from "./NoProjectPage.module.scss"
 
 export function NoProjectPage() {
-  const openSignOutConfirm = useAuthStore((state) => state.openSignOutConfirm)
+  const { openSignOutConfirm } = useAuthStore((state) => state.actions)
 
   const sidebarContent = (
     <div className={styles.sidebarSection}>
-      <div className={styles.brand}>
-        <span className={styles.brandGlyph}>C</span>
-        <span>C-CodeX</span>
-      </div>
+      <div className={styles.brand}>C-CodeX</div>
       <div className={styles.accessState}>
         <span className={styles.accessDot} />
         Account active

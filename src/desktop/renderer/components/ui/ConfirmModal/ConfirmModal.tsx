@@ -6,7 +6,8 @@ interface ConfirmModalProps {
   title: string
   message: string
   confirmLabel?: string
-  cancelLabel?: string
+  // null hides the cancel button, for a notice with one OK button
+  cancelLabel?: string | null
   variant?: "primary" | "danger"
   onConfirm: () => void
   onCancel: () => void
@@ -42,14 +43,16 @@ export function ConfirmModal({
         </h2>
         <p className={styles.message}>{message}</p>
         <div className={styles.actions}>
-          <button
-            ref={cancelBtnRef}
-            type="button"
-            className={styles.cancelBtn}
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </button>
+          {cancelLabel !== null && (
+            <button
+              ref={cancelBtnRef}
+              type="button"
+              className={styles.cancelBtn}
+              onClick={onCancel}
+            >
+              {cancelLabel}
+            </button>
+          )}
           <button
             type="button"
             className={`${styles.confirmBtn} ${variant === "danger" ? styles.danger : styles.primary}`}

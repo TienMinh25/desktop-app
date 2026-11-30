@@ -1,5 +1,5 @@
 import type { AuthState } from "../../../../contracts/auth"
-import { APP_CONFIG, STORAGE_KEYS } from "../../constants"
+import type { ActiveTerm, ConsentStatusData } from "../../../../contracts/consents"
 import { formatGeneralErrorMessage } from "../../utils/error-message"
 import { createAppStore } from "../create-store"
 import { toast } from "./toast.store"
@@ -9,6 +9,10 @@ const AUTH_ACTIONS = {
   INIT_LOADED: "auth/initLoaded",
   INIT_FAILED: "auth/initFailed",
   LOGIN_SUCCESS: "auth/loginSuccess",
+  CONSENT_LOADING: "auth/consentLoading",
+  CONSENT_LOADED: "auth/consentLoaded",
+  CONSENT_FAILED: "auth/consentFailed",
+  CONSENT_SUBMITTING: "auth/consentSubmitting",
   AGREE_TERMS: "auth/agreeTerms",
   DISAGREE_TERMS: "auth/disagreeTerms",
   OPEN_SIGN_OUT_CONFIRM: "auth/openSignOutConfirm",
@@ -17,73 +21,100 @@ const AUTH_ACTIONS = {
   LOGGED_OUT: "auth/loggedOut",
 } as const
 
-const CURRENT_TERMS_TOKEN = `${APP_CONFIG.TERMS_VERSION}:${APP_CONFIG.PRIVACY_VERSION}`
-
-function getAcceptedTermsMap(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.ACCEPTED_TERMS_VERSION)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {}
-  } catch {
-    return {}
-  }
-}
-
-export function hasAcceptedCurrentTerms(username: string | null): boolean {
-  if (!username) return false
-  return getAcceptedTermsMap()[username] === CURRENT_TERMS_TOKEN
-}
-
-function saveAcceptedCurrentTerms(username: string): void {
-  try {
-    const map = getAcceptedTermsMap()
-    map[username] = CURRENT_TERMS_TOKEN
-    localStorage.setItem(STORAGE_KEYS.ACCEPTED_TERMS_VERSION, JSON.stringify(map))
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 interface AuthStoreState {
   authState: AuthState | null
   isAuthLoading: boolean
-  termsRevision: number
+  consentStatus: ConsentStatusData | null
+  activeTerms: ActiveTerm[]
+  isConsentLoading: boolean
+  isSubmittingConsent: boolean
   termsDeclinedError: string | null
   loginResetCounter: number
   isSignOutConfirmOpen: boolean
 
-  initAuth: () => () => void
-  loginSuccess: (username: string) => void
-  agreeTerms: () => void
-  disagreeTerms: () => void
-  openSignOutConfirm: () => void
-  closeSignOutConfirm: () => void
-  confirmSignOut: () => void
+  actions: {
+    initAuth: () => () => void
+    loginSuccess: (username: string) => void
+    agreeTerms: () => Promise<void>
+    disagreeTerms: () => void
+    openSignOutConfirm: () => void
+    closeSignOutConfirm: () => void
+    confirmSignOut: () => void
+  }
 }
 
-export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, get) => ({
-      authState: null,
-      isAuthLoading: true,
-      termsRevision: 0,
-      termsDeclinedError: null,
-      loginResetCounter: 0,
-      isSignOutConfirmOpen: false,
+export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, get) => {
+  let consentCheckInFlight: Promise<void> | null = null
 
+  const refreshConsentStatus = () => {
+    if (consentCheckInFlight) return consentCheckInFlight
+    consentCheckInFlight = (async () => {
+      set({ isConsentLoading: true }, false, AUTH_ACTIONS.CONSENT_LOADING)
+      try {
+        const status = await window.desktop.getConsentStatus("en")
+        const terms = status.can_continue
+          ? []
+          : await window.desktop.getActiveTerms({ language: "en" }).catch(() => [])
+        set(
+          { consentStatus: status, activeTerms: terms, isConsentLoading: false },
+          false,
+          AUTH_ACTIONS.CONSENT_LOADED,
+        )
+      } catch (error) {
+        toast.error(formatGeneralErrorMessage(error, "Could not verify Terms & Conditions status."))
+        set(
+          { consentStatus: null, activeTerms: [], isConsentLoading: false },
+          false,
+          AUTH_ACTIONS.CONSENT_FAILED,
+        )
+      } finally {
+        consentCheckInFlight = null
+      }
+    })()
+    return consentCheckInFlight
+  }
+
+  return {
+    authState: null,
+    isAuthLoading: true,
+    consentStatus: null,
+    activeTerms: [],
+    isConsentLoading: false,
+    isSubmittingConsent: false,
+    termsDeclinedError: null,
+    loginResetCounter: 0,
+    isSignOutConfirmOpen: false,
+
+    actions: {
       initAuth: () => {
         let active = true
         let receivedAuthEvent = false
 
+        const applyAuthState = (state: AuthState, actionType: string) => {
+          set(
+            {
+              authState: state,
+              isAuthLoading: false,
+              ...(state.authenticated ? {} : { consentStatus: null, activeTerms: [], isConsentLoading: false }),
+            },
+            false,
+            actionType,
+          )
+          if (state.authenticated) {
+            void refreshConsentStatus()
+          }
+        }
+
         const unsubscribe = window.desktop.subscribeAuthState((state) => {
           receivedAuthEvent = true
-          set({ authState: state, isAuthLoading: false }, false, AUTH_ACTIONS.EVENT_STATE)
+          applyAuthState(state, AUTH_ACTIONS.EVENT_STATE)
         })
 
         void window.desktop
           .getAuthState()
           .then((state) => {
             if (active && !receivedAuthEvent) {
-              set({ authState: state, isAuthLoading: false }, false, AUTH_ACTIONS.INIT_LOADED)
+              applyAuthState(state, AUTH_ACTIONS.INIT_LOADED)
             }
           })
           .catch(() => {
@@ -96,7 +127,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
         }
       },
 
-      loginSuccess: (username) =>
+      loginSuccess: (username) => {
         set(
           {
             termsDeclinedError: null,
@@ -104,13 +135,45 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
           },
           false,
           AUTH_ACTIONS.LOGIN_SUCCESS,
-        ),
+        )
+        void refreshConsentStatus()
+      },
 
-      agreeTerms: () => {
-        const username = get().authState?.username
-        if (username) {
-          saveAcceptedCurrentTerms(username)
-          set((state) => ({ termsRevision: state.termsRevision + 1 }), false, AUTH_ACTIONS.AGREE_TERMS)
+      agreeTerms: async () => {
+        if (get().isSubmittingConsent) return
+        const { consentStatus: status, activeTerms } = get()
+        set({ isSubmittingConsent: true }, false, AUTH_ACTIONS.CONSENT_SUBMITTING)
+        try {
+          const mandatoryTermId =
+            activeTerms.find((t) => t.type === "mandatory")?.id ?? status?.mandatory?.terms_id
+          if (mandatoryTermId && mandatoryTermId > 0 && !status?.mandatory?.accepted) {
+            await window.desktop.submitConsent({
+              terms_id: mandatoryTermId,
+              consent: true,
+            })
+          }
+          const optionalTermId =
+            activeTerms.find((t) => t.type === "optional")?.id ?? status?.optional?.terms_id
+          if (
+            optionalTermId &&
+            optionalTermId > 0 &&
+            status?.optional?.needs_consent &&
+            !status.optional.accepted
+          ) {
+            await window.desktop.submitConsent({
+              terms_id: optionalTermId,
+              consent: true,
+            })
+          }
+          const nextStatus = await window.desktop.getConsentStatus("en")
+          set(
+            { consentStatus: nextStatus, activeTerms: [], isSubmittingConsent: false },
+            false,
+            AUTH_ACTIONS.AGREE_TERMS,
+          )
+        } catch (error) {
+          toast.error(formatGeneralErrorMessage(error, "Could not submit Terms & Conditions consent."))
+          set({ isSubmittingConsent: false }, false, AUTH_ACTIONS.CONSENT_FAILED)
         }
       },
 
@@ -118,6 +181,9 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
         set(
           (state) => ({
             loginResetCounter: state.loginResetCounter + 1,
+            consentStatus: null,
+            activeTerms: [],
+            isConsentLoading: false,
             termsDeclinedError:
               "You must agree to the Terms of Use and Privacy Policy to access C-CodeX Assistant.",
           }),
@@ -138,7 +204,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
         set({ isSignOutConfirmOpen: false }, false, AUTH_ACTIONS.CLOSE_SIGN_OUT_CONFIRM),
 
       confirmSignOut: () => {
-        set({ isSignOutConfirmOpen: false }, false, AUTH_ACTIONS.CONFIRM_SIGN_OUT)
+        set({ isSignOutConfirmOpen: false, consentStatus: null }, false, AUTH_ACTIONS.CONFIRM_SIGN_OUT)
         void window.desktop
           .logout()
           .catch((error) => toast.error(formatGeneralErrorMessage(error, "Signed out locally")))
@@ -146,4 +212,6 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
             set({ authState: { authenticated: false, username: null } }, false, AUTH_ACTIONS.LOGGED_OUT),
           )
       },
-}))
+    },
+  }
+})
