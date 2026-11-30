@@ -64,24 +64,38 @@ Việc cần rà soát thêm về bảo mật Electron: auth IPC kiểm tra `Bro
 
 ## Luồng permission
 
-```text
-agent yêu cầu ToolRegistry chạy một tool
-        │
-        ▼
-registry thu thập yêu cầu permission của tool
-        │
-        ├─ policy allow ───────────────► thực thi
-        ├─ policy deny ────────────────► trả lỗi tool cho model
-        └─ policy ask
-              │ permission.required event
-              ▼
-         main chuyển yêu cầu tới UI
-              │ Allow once / Deny
-              ▼
-         permission.respond command
-              │
-              └─ utility process hoàn tất yêu cầu đang chờ
+```mermaid
+flowchart TD
+    UI["UI chọn approval mode: manual / auto-safe / full-access"] --> SEND["Gửi chat.submit với approvalMode và workspacePath"]
+    SEND --> RUNTIME["Electron main chuyển command tới harness runtime"]
+    RUNTIME --> MODEL["Model yêu cầu gọi tool"]
+    MODEL --> REGISTRY["ToolRegistry kiểm tra arguments và thu thập permission request"]
+    REGISTRY --> POLICY["PermissionManager tính policy: mặc định → ngoài workspace hoặc nhạy cảm → rule khớp cuối cùng"]
+    REGISTRY -->|"Không có permission request"| EXEC
+    POLICY --> DENY{"Policy là deny?"}
+    DENY -->|"Có"| BLOCK["Chặn request; trả lỗi tool cho model"]
+    DENY -->|"Không"| MODE{"Approval mode của prompt?"}
+    MODE -->|"manual"| ASK["Phát permission.required; chờ UI"]
+    MODE -->|"auto-safe + policy ask"| ASK
+    MODE -->|"auto-safe + policy allow"| NEXT["Request được duyệt"]
+    MODE -->|"full-access"| NEXT
+    ASK --> CHOICE{"Quyết định trên UI"}
+    CHOICE -->|"Allow once"| NEXT
+    CHOICE -->|"Deny hoặc hết 5 phút"| BLOCK
+    NEXT --> MORE{"Còn permission request?"}
+    MORE -->|"Có"| POLICY
+    MORE -->|"Không"| EXEC["Chạy tool và trả kết quả cho model"]
 ```
+
+Mode được gửi cùng từng prompt; thay lựa chọn trên UI sau khi gửi không đổi mode của prompt đang chạy. Sơ đồ mô tả từng permission request: một tool có thể yêu cầu nhiều lần, và một số tool không tạo permission request. `prepare` có thể tạo request bổ sung sau preflight; `webfetch` còn kiểm tra từng redirect trong khi chạy.
+
+| Policy | `manual` — Ask for approval | `auto-safe` — Approve for me | `full-access` — Full access |
+|---|---|---|---|
+| `allow` | Hỏi | Cho phép | Cho phép |
+| `ask` | Hỏi | Hỏi | Cho phép |
+| `deny` | Chặn | Chặn | Chặn |
+
+Đọc code theo luồng: [`ApprovalModeMenu.tsx`](../src/desktop/renderer/pages/WorkspacePage/components/PromptBar/components/ApprovalModeMenu.tsx) → [`PromptBar.tsx`](../src/desktop/renderer/pages/WorkspacePage/components/PromptBar/PromptBar.tsx) → [`runtime.ts`](../src/harness/runtime.ts) (`requirePermission`) → [`tool-registry.ts`](../src/harness/agent/tool-registry.ts) → [`permission-manager.ts`](../src/harness/permissions/permission-manager.ts) → [`ConversationStream.tsx`](../src/desktop/renderer/pages/WorkspacePage/components/ConversationStream/ConversationStream.tsx).
 
 Quyết định cho phép của người dùng chỉ áp dụng một lần và không được lưu lại. Policy mặc định:
 
@@ -90,7 +104,7 @@ Quyết định cho phép của người dùng chỉ áp dụng một lần và 
 | `read` | Policy cho phép đọc trong workspace hiệu lực; hỏi nếu ở ngoài workspace hoặc thuộc đường dẫn/tệp chứa thông tin xác thực phổ biến như `.env`, `.ssh`, `.aws`, `.kube`, `.docker` và thư mục thông tin xác thực cloud | Chế độ duyệt của người dùng được áp dụng sau policy này. Có thể dùng đường dẫn tuyệt đối ở ngoài workspace; sau khi được duyệt, adapter xác thực descriptor đã mở với đường dẫn hiện tại và kết quả kiểm tra workspace trước khi đọc. Text UTF-8 tối đa 20 MB; mỗi trang tối đa 2.000 dòng và 100 KB, không giới hạn ký tự trên mỗi dòng. Có thể đọc tiếp với `offset`/`columnOffset`. |
 | `write`, `edit`, `apply_patch` | Hỏi | Phải được duyệt trước khi sửa nội dung. `write` tự tạo thư mục cha còn thiếu. |
 | `shell` | Hỏi | Chạy trong workspace đã chọn trên host OS. Mặc định 120 giây, trần 120 giây; kết quả gửi về model tối đa 50.000 byte tổng cộng giữa stdout/stderr và có thông báo nếu bị cắt. |
-| `glob`, `grep` | Cho phép | Tìm kiếm dưới workspace hiệu lực bằng binary `@vscode/ripgrep` đi kèm; bỏ qua các thư mục dependency/generated phổ biến và giới hạn kết quả. `glob` trả về tệp khớp và thư mục cha không rỗng; `grep` giới hạn 500 kết quả và hỏi trước khi tìm trong đường dẫn nhạy cảm. |
+| `glob`, `grep` | Cho phép pattern theo mặc định; thư mục ngoài workspace hoặc nhạy cảm được kiểm tra thêm | Mặc định tìm trong workspace; `path` chọn thư mục khác. `grep` preflight file nhạy cảm trước khi tìm và giới hạn 500 kết quả. |
 | `webfetch` | Hỏi | Chỉ HTTP(S), timeout 30 giây, tải tối đa 5 MiB và gửi tối đa 50 KiB nội dung về model; có thông báo khi bị cắt. |
 | `todowrite` | Cho phép | Giữ checklist trong bộ nhớ harness, không ghi ra đĩa. |
 | `lsp` | Hỏi | Dùng language server bật trong Customize qua stdio. Hỗ trợ definition, references, hover và diagnostics. |
@@ -154,9 +168,9 @@ Manager dùng framing LSP qua stdio và cache process theo command/args/cwd/env.
 
 Skill là instruction bundle được nạp vào context, không phải executable tool. App tạo thư mục toàn cục `~/.ccodex` khi khởi động; tool skill tạo `~/.ccodex/skills` khi được dùng và chỉ tìm `~/.ccodex/skills/<tên>/SKILL.md`, không dò `.codex`, `.claude`, `.agents` hoặc thư mục skill trong project. Thư mục dữ liệu khác, chẳng hạn DB, do module sở hữu dữ liệu đó khởi tạo khi cần. Chỉ thư mục skill trực tiếp và file `SKILL.md` thường được chấp nhận; symlink bị bỏ qua/từ chối. Trước khi liệt kê hoặc nạp skill, tool sẽ hỏi người dùng.
 
-`glob` và `grep` dùng binary `@vscode/ripgrep` (`rgPath`) mà không thông qua shell. Package này kèm binary ripgrep theo platform qua optional dependency nên người dùng không cần cài ripgrep riêng. Tool tìm dưới workspace hiệu lực và bỏ qua `.git`, `node_modules`, `dist`, `out`; `glob` có thể trả về thư mục khớp nếu thư mục đó chứa file. Ripgrep không liệt kê được thư mục rỗng. `grep` dùng regular expression của ripgrep và JSON output, bỏ qua file binary/quá lớn, đồng thời giới hạn output. `read` có thể resolve absolute path ngoài workspace hiệu lực; permission policy sẽ hỏi trước khi đọc path ngoài workspace hoặc thông tin xác thực nhạy cảm.
+`glob` và `grep` dùng binary `@vscode/ripgrep` mà không thông qua shell. Mặc định tìm dưới workspace; `path` chọn search root tương đối hoặc tuyệt đối. Thư mục ngoài workspace hoặc nhạy cảm được kiểm tra permission trước khi liệt kê; kết quả được ghi kèm search root khi `path` được truyền. `grep` preflight tập file nhạy cảm trước khi tìm nội dung và giới hạn output. `read` cũng hỗ trợ absolute path ngoài workspace theo permission policy.
 
-`apply_patch` dùng package JavaScript `diff` để parse và áp dụng unified patch, do đó không cần Git executable trên máy người dùng. Adapter hỗ trợ sửa, tạo và xóa file; từ chối rename/copy. Hiện chưa chọn cách đóng gói Git vì ứng dụng không cần Git cho tool này.
+`apply_patch` dùng parser patch nội bộ, không cần Git executable. Nó hỗ trợ add, update, delete, move và absolute path ngoài workspace. Mỗi path nguồn và đích được resolve và kiểm tra permission riêng trước khi thực thi; đường dẫn thay đổi sau khi duyệt sẽ bị từ chối. Ghi nhiều file chưa bảo đảm atomic khi có lỗi I/O.
 
 ### Rà soát thư viện cho tool (chờ chủ dự án quyết định)
 
@@ -170,7 +184,7 @@ Bảng này mô tả implementation tại thời điểm rà soát và các thư
 | `glob` | Binary `@vscode/ripgrep` và adapter hẹp của app | [`ripgrep`](https://github.com/BurntSushi/ripgrep), 69,7k; [`glob`](https://github.com/isaacs/node-glob), 8,7k; [`fast-glob`](https://github.com/mrmlnc/fast-glob), 2,8k | Đã chọn ripgrep để tìm path nhanh; node-glob gần với ngữ nghĩa Bash glob hơn khi cần khớp thư mục rõ ràng. Ripgrep không trả thư mục rỗng. |
 | `grep` | `@vscode/ripgrep` với JSON output, giới hạn kết quả và kiểm tra path nhạy cảm của app | [`ripgrep`](https://github.com/BurntSushi/ripgrep), 69,7k | Đã chọn; wrapper cung cấp binary, còn app tự xử lý permission, giới hạn output và cách hiển thị. |
 | `shell` | `child_process.spawn` với host shell, timeout, output cap và permission prompt | [`execa`](https://github.com/sindresorhus/execa), 7,6k; [`node-pty`](https://github.com/microsoft/node-pty), 2,1k; [`tree-sitter-bash`](https://github.com/tree-sitter/tree-sitter-bash), 335; [`shell-quote`](https://github.com/ljharb/shell-quote), 66 | Execa giúp chạy process thuận tiện hơn nhưng không phải shell parser hay sandbox. node-pty dành cho terminal tương tác, thêm native/platform packaging; tool command chạy một lần hiện không cần PTY. tree-sitter-bash cung cấp grammar Bash, không có logic permission hoặc PowerShell. shell-quote xử lý quoting/tokenization, không phải scanner bảo mật đầy đủ. Scanner hiện tại của OpenCode nằm trong source của họ, không phải dependency tái sử dụng trực tiếp. |
-| `apply_patch` | Package `diff` cùng kiểm tra path/symlink của app | [`diff` / jsdiff](https://github.com/kpdecker/node-diff), 9,2k | Đã dùng để không cần Git trên máy host. App vẫn quản lý policy workspace và ghi file an toàn. |
+| `apply_patch` | Parser patch nội bộ cùng kiểm tra path, symlink và permission từng file | [`diff` / jsdiff](https://github.com/kpdecker/node-diff) | App tự quản lý patch format, policy path và ghi file; không cần Git executable. |
 | `lsp` | Tự viết framing LSP stdio, request ID, process manager và định tuyến thao tác | [`vscode-languageserver-node`](https://github.com/microsoft/vscode-languageserver-node), 1,8k | Các package `vscode-jsonrpc`/protocol có thể thay framing và protocol type. Chúng không cung cấp language intelligence; việc đó do language server cài riêng đảm nhiệm. |
 | `webfetch` | `fetch` tích hợp trong Node, chặn redirect, giới hạn thời gian/content type/kích thước response | [`undici`](https://github.com/nodejs/undici), 7,7k | Undici là HTTP client của Node và là nền tảng cho Node fetch. Tool GET có giới hạn hiện không cần thêm package; policy SSRF và redirect vẫn thuộc app. |
 | `todowrite` | Checklist nhỏ trong memory theo session | Không cần | Đây là state của app, không phải bài toán persistence tổng quát. Không ghi vào database. |
