@@ -1,6 +1,7 @@
 import { Fragment, useId, useState } from "react"
 import type { SessionHistoryTurn } from "../../../../../../contracts/session-history"
 import type { RetiredTurnExtras, TurnState } from "../../../../stores"
+import { MarkdownRenderer } from "../../../../components/ui/MarkdownRenderer/MarkdownRenderer"
 import { splitTitleAndBody } from "../../../../utils/text"
 import styles from "./ConversationStream.module.scss"
 
@@ -205,9 +206,11 @@ function RuntimeTurn({ liveTurn, onPermissionDecision, onQuestionAnswer }: {
     <>
       <UserPrompt prompt={liveTurn.prompt} />
       <div className={styles.msgAiRow}>
-        <div className={styles.assistantCopyText}>
-          {liveTurn.assistantText || (liveTurn.isStreaming ? "Thinking…" : "")}
-        </div>
+        {liveTurn.assistantText ? (
+          <MarkdownRenderer content={liveTurn.assistantText} />
+        ) : liveTurn.isStreaming ? (
+          <div className={styles.agentStatusLine}>Thinking…</div>
+        ) : null}
         {liveTurn.isStreaming && <div className={styles.agentStatusLine}>Generating response…</div>}
         {liveTurn.toolStatus && <div className={styles.agentStatusLine}>{liveTurn.toolStatus}</div>}
         <Warnings warnings={liveTurn.warnings} />
@@ -257,7 +260,7 @@ export function ConversationStream({
           )}
           <div className={styles.msgAiRow}>
             {turn.assistantText && (
-              <div className={styles.assistantCopyText}>{turn.assistantText}</div>
+              <MarkdownRenderer content={turn.assistantText} />
             )}
             {turn.toolCalls.length > 0 && (
               <section className={styles.todoCard} aria-label="Tool calls">

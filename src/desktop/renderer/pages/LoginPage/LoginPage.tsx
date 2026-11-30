@@ -16,6 +16,9 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
   const { loginSuccess, agreeTerms, disagreeTerms } = useAuthStore((state) => state.actions)
   const externalError = useAuthStore((state) => state.termsDeclinedError)
   const resetCounter = useAuthStore((state) => state.loginResetCounter)
+  const consentStatus = useAuthStore((state) => state.consentStatus)
+  const activeTerms = useAuthStore((state) => state.activeTerms)
+  const isSubmittingConsent = useAuthStore((state) => state.isSubmittingConsent)
   const usernameInputRef = useRef<HTMLInputElement>(null)
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
@@ -330,7 +333,15 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
         </div>
       </div>
 
-      {showTermsModal && <TermsModal onAgree={agreeTerms} onDisagree={disagreeTerms} />}
+      {showTermsModal && (
+        <TermsModal
+          version={consentStatus?.mandatory?.version}
+          activeTerms={activeTerms}
+          isSubmitting={isSubmittingConsent}
+          onAgree={() => void agreeTerms()}
+          onDisagree={disagreeTerms}
+        />
+      )}
     </div>
   )
 }

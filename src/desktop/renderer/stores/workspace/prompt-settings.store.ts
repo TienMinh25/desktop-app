@@ -1,11 +1,12 @@
+import type { ModelCatalogItem } from "../../../../contracts/model-catalog"
 import type { ApprovalMode } from "../../../../contracts/permissions"
 import {
   DEFAULT_EFFORT,
-  DEFAULT_MODEL,
   STORAGE_KEYS,
   WORKSPACE_CONFIG,
   type ReasoningEffort,
 } from "../../constants"
+import { formatGeneralErrorMessage } from "../../utils/error-message"
 import { createPersistedAppStore } from "../create-store"
 
 const PROMPT_SETTINGS_ACTIONS = {
@@ -15,6 +16,9 @@ const PROMPT_SETTINGS_ACTIONS = {
   SET_SKIP_FULL_ACCESS_WARNING: "promptSettings/setSkipFullAccessWarning",
   SELECT_FOLDER: "promptSettings/selectFolder",
   CLEAR_FOLDER: "promptSettings/clearFolder",
+  CATALOG_LOADING: "promptSettings/catalogLoading",
+  CATALOG_LOADED: "promptSettings/catalogLoaded",
+  CATALOG_FAILED: "promptSettings/catalogFailed",
 } as const
 
 export interface FolderItem {
@@ -23,6 +27,10 @@ export interface FolderItem {
 }
 
 interface PromptSettingsState {
+  // Only models from the backend catalog, a name outside it is rejected by the chat API
+  modelOptions: ModelCatalogItem[]
+  isModelCatalogLoading: boolean
+  modelCatalogError: string | null
   selectedModel: string
   selectedEffort: ReasoningEffort
   approvalMode: ApprovalMode
@@ -31,6 +39,7 @@ interface PromptSettingsState {
   recentFolders: FolderItem[]
 
   actions: {
+    loadModelCatalog: () => Promise<void>
     setSelectedModel: (model: string) => void
     setSelectedEffort: (effort: ReasoningEffort) => void
     setApprovalMode: (mode: ApprovalMode) => void
@@ -69,8 +78,12 @@ export const usePromptSettingsStore = createPersistedAppStore<
   PersistedPromptSettings
 >(
   "PromptSettingsStore",
-  (set) => ({
-    selectedModel: DEFAULT_MODEL,
+  (set, get) => ({
+    modelOptions: [],
+    isModelCatalogLoading: false,
+    modelCatalogError: null,
+    // Empty until the catalog loads, sending is blocked meanwhile
+    selectedModel: "",
     selectedEffort: DEFAULT_EFFORT,
     approvalMode: "manual",
     skipFullAccessWarning: false,
@@ -78,6 +91,38 @@ export const usePromptSettingsStore = createPersistedAppStore<
     recentFolders: loadLegacyRecentFolders(),
 
     actions: {
+      loadModelCatalog: async () => {
+        if (get().isModelCatalogLoading) return
+        set({ isModelCatalogLoading: true }, false, PROMPT_SETTINGS_ACTIONS.CATALOG_LOADING)
+        try {
+          const models = await window.desktop.listModelCatalog()
+          if (models.length === 0) {
+            // Keep the saved choice for when the admin enables models again
+            set({ modelOptions: [], modelCatalogError: null, isModelCatalogLoading: false }, false, PROMPT_SETTINGS_ACTIONS.CATALOG_LOADED)
+            return
+          }
+          const currentSelected = get().selectedModel
+          const hasCurrent = models.some((m) => m.name === currentSelected)
+          const defaultModel = models.find((m) => m.isDefault)?.name ?? models[0]!.name
+          set(
+            {
+              modelOptions: models,
+              modelCatalogError: null,
+              selectedModel: hasCurrent ? currentSelected : defaultModel,
+              isModelCatalogLoading: false,
+            },
+            false,
+            PROMPT_SETTINGS_ACTIONS.CATALOG_LOADED,
+          )
+        } catch (error) {
+          set(
+            { modelCatalogError: formatGeneralErrorMessage(error), isModelCatalogLoading: false },
+            false,
+            PROMPT_SETTINGS_ACTIONS.CATALOG_FAILED,
+          )
+        }
+      },
+
       setSelectedModel: (selectedModel) =>
         set({ selectedModel }, false, PROMPT_SETTINGS_ACTIONS.SET_MODEL),
       setSelectedEffort: (selectedEffort) =>

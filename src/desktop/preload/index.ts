@@ -2,9 +2,16 @@ import { contextBridge, ipcRenderer } from "electron"
 import type { HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import type { McpConnectorItem, McpListServersParams, McpListServersResponse } from "../../contracts/mcp-registry"
+import type { ModelCatalogItem } from "../../contracts/model-catalog"
 import type { AppUpdaterState } from "../../contracts/updater"
 import type { LspServerStatus, LspSettings } from "../../contracts/lsp"
 import type { AuthState } from "../../contracts/auth"
+import type {
+  ActiveTerm,
+  ConsentRecord,
+  ConsentStatusData,
+  SubmitConsentRequest,
+} from "../../contracts/consents"
 import { IPC_CHANNELS } from "../constants/ipcChannels"
 import type { ProjectsListResult, SessionRow, SidebarSearchResult } from "../../contracts/projects"
 import type { OpenMediaPathResult, SessionHistoryTurn } from "../../contracts/session-history"
@@ -37,6 +44,12 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.AUTH_LOGIN, { username, password }),
   logout: (): Promise<{ remoteLogoutSucceeded: boolean }> =>
     invokeChannel(IPC_CHANNELS.AUTH_LOGOUT),
+  getConsentStatus: (language = "en"): Promise<ConsentStatusData> =>
+    invokeChannel(IPC_CHANNELS.CONSENTS_GET_STATUS, language),
+  getActiveTerms: (params?: { language?: string; type?: "mandatory" | "optional" }): Promise<ActiveTerm[]> =>
+    invokeChannel(IPC_CHANNELS.CONSENTS_GET_ACTIVE_TERMS, params),
+  submitConsent: (payload: SubmitConsentRequest): Promise<ConsentRecord> =>
+    invokeChannel(IPC_CHANNELS.CONSENTS_SUBMIT, payload),
   subscribeAuthState: (listener: (state: AuthState) => void): (() => void) => {
     const handler = (_ipcEvent: Electron.IpcRendererEvent, state: AuthState) => listener(state)
     ipcRenderer.on(IPC_CHANNELS.AUTH_STATE, handler)
@@ -46,6 +59,8 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.MCP_LIST_SERVERS, params),
   getMcpServerVersion: (serverName: string, version?: string): Promise<McpConnectorItem> =>
     invokeChannel(IPC_CHANNELS.MCP_GET_SERVER_VERSION, { serverName, version }),
+  listModelCatalog: (): Promise<ModelCatalogItem[]> =>
+    invokeChannel(IPC_CHANNELS.MODEL_CATALOG_LIST),
   listLspServers: (): Promise<LspServerStatus[]> =>
     invokeChannel(IPC_CHANNELS.LSP_LIST_SERVERS),
   rescanLspServers: (): Promise<LspServerStatus[]> =>

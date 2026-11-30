@@ -2,6 +2,7 @@ import { Agent, fetch as undiciFetch, Headers as UndiciHeaders } from "undici"
 import type { HeadersInit, RequestInfo, RequestInit, Response } from "undici-types"
 import { API_RESPONSE_CODES, parseApiErrorEnvelope } from "../../contracts/api-response"
 import { logger } from "../logging/logger"
+import { buildLoggedHeaders } from "./client-ip"
 import { getSystemCaCertificates } from "./system-ca"
 
 export interface AuthTokenProvider {
@@ -67,7 +68,10 @@ export class BackendHttpClient {
     requestHeaders.set("Content-Type", "application/json")
     const url = resolveBackendUrl(this.backendOrigin, path)
     const startedAt = Date.now()
-    logger.apiRequest("POST", url)
+    const loggedHeaders = buildLoggedHeaders(requestHeaders, {
+      hasAuthorization: !isPublicAuthPath(new URL(url).pathname),
+    })
+    logger.apiRequest("POST", url, { headers: loggedHeaders })
     try {
       const response = await this.fetchImpl(url, {
         method: "POST",
@@ -96,7 +100,10 @@ export class BackendHttpClient {
     const url = resolveBackendUrl(this.backendOrigin, path)
     const method = init.method ?? "GET"
     const startedAt = Date.now()
-    logger.apiRequest(method, url)
+    const loggedHeaders = buildLoggedHeaders(init.headers as HeadersInit | undefined, {
+      hasAuthorization: !isPublicAuthPath(new URL(url).pathname),
+    })
+    logger.apiRequest(method, url, { headers: loggedHeaders })
     try {
       const response = await this.fetchImpl(url, {
         dispatcher: this.dispatcher,

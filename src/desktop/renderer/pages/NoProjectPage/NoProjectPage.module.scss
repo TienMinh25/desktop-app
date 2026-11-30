@@ -3,40 +3,24 @@
 }
 
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
   color: $text-primary;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 650;
-}
-
-.brandGlyph {
-  display: grid;
-  place-items: center;
-  width: 25px;
-  height: 25px;
-  border-radius: 7px;
-  color: #fff;
-  background: linear-gradient(135deg, #0056d2, #0077ee);
-  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .accessState {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-top: 26px;
-  padding: 9px 10px;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 9px 11px;
   color: $text-secondary;
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 500;
   border-radius: 8px;
   border: 1px solid $border-color;
-  background: rgba(255, 255, 255, 0.025);
-
-  :global([data-theme="light"]) & {
-    background: #fff;
-  }
+  background: $bg-surface;
 }
 
 .accessDot {

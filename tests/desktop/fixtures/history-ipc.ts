@@ -48,6 +48,7 @@ mock.module("electron", () => ({
       mediaReady.resolve(handler)
     },
   },
+  nativeImage: {}, powerMonitor: { on() {} },
   safeStorage: {}, dialog: {}, screen: {}, shell: {}, utilityProcess: { fork() { throw new Error("No harness in IPC test") } },
 }))
 
