@@ -28,7 +28,19 @@ export function assembleRequest(
   const currentPrompt: ResponseInputItem = {
     type: "message",
     role: "user",
-    content: snapshot.prompt,
+    content: snapshot.promptImages?.length
+      ? [
+          { type: "input_text", text: snapshot.prompt },
+          ...snapshot.promptImages.map((img) =>
+            snapshot.mediaInput === false
+              ? {
+                  type: "input_text" as const,
+                  text: `Image ${img.name} was attached but the current model does not support images.`,
+                }
+              : { type: "input_image" as const, image_url: img.dataUrl },
+          ),
+        ]
+      : snapshot.prompt,
   }
 
   const tools = options?.final || snapshot.tools.length === 0 ? undefined : [...snapshot.tools]

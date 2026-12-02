@@ -9,6 +9,7 @@ const PROJECT_ACTIONS = {
   LOADED: "projects/loaded",
   LOAD_FAILED: "projects/loadFailed",
   CREATE_CHAT: "projects/createChat",
+  CLEAR_PROMPT_FOCUS: "projects/clearPromptFocus",
   SELECT_SESSION: "projects/selectSession",
   TOGGLE_EXPAND: "projects/toggleExpand",
   RENAME_SESSION: "projects/renameSession",
@@ -52,6 +53,7 @@ interface ProjectStoreState {
   sessions: ChatSession[]
   activeSessionId: string | null
   expandedProjects: Record<string, boolean>
+  shouldFocusPrompt: boolean
   // Projects the user was just removed from, waiting for the notice to be dismissed
   removedProjects: RemovedProject[]
 
@@ -60,7 +62,8 @@ interface ProjectStoreState {
     selectProject: (projectId: string) => void
     toggleExpandProject: (projectId: string) => void
     selectSession: (sessionId: string) => void
-    createNewChat: (projectId?: string | null) => void
+    createNewChat: (projectId?: string | null, options?: { focusPrompt?: boolean }) => void
+    clearPromptFocus: () => void
     createSessionForPrompt: (projectId: string, prompt: string) => Promise<string | null>
     renameSession: (sessionId: string, title: string) => Promise<void>
     deleteSession: (sessionId: string) => Promise<boolean>
@@ -77,6 +80,7 @@ const INITIAL_PROJECT_STATE = {
   sessions: [] as ChatSession[],
   activeSessionId: null as string | null,
   expandedProjects: {} as Record<string, boolean>,
+  shouldFocusPrompt: false,
   removedProjects: [] as RemovedProject[],
 }
 
@@ -182,15 +186,25 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
       }
     },
 
-    createNewChat: (projectId = get().selectedProjectId) => {
+    createNewChat: (projectId = get().selectedProjectId, options?: { focusPrompt?: boolean }) => {
       if (!projectId || !isAssigned(projectId)) return
       usePromptSettingsStore.getState().actions.clearSelectedFolder()
       set(
-        { selectedProjectId: projectId, activeSessionId: null },
+        {
+          selectedProjectId: projectId,
+          activeSessionId: null,
+          shouldFocusPrompt: Boolean(options?.focusPrompt),
+        },
         false,
         PROJECT_ACTIONS.CREATE_CHAT,
       )
       syncSessionHistory(null)
+    },
+
+    clearPromptFocus: () => {
+      if (get().shouldFocusPrompt) {
+        set({ shouldFocusPrompt: false }, false, PROJECT_ACTIONS.CLEAR_PROMPT_FOCUS)
+      }
     },
 
     createSessionForPrompt: async (projectId, prompt) => {
@@ -211,6 +225,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
           false,
           PROJECT_ACTIONS.CREATE_CHAT,
         )
+        usePromptSettingsStore.getState().actions.bindFolderToSession(row.id)
         if (get().activeSessionId === row.id) syncSessionHistory(row.id)
         return row.id
       } catch (cause) {
@@ -285,6 +300,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
         return false
       }
 
+      usePromptSettingsStore.getState().actions.removeSessionFolder(sessionId)
       const previousSessionId = get().activeSessionId
       set((state) => {
         const sessions = state.sessions.filter((s) => s.id !== sessionId)

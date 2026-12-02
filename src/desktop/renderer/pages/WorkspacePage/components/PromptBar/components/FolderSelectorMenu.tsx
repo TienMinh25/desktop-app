@@ -36,9 +36,7 @@ export function FolderSelectorMenu({
       } catch {
         pickedFolder = null
       }
-    }
-
-    if (!pickedFolder && window.showDirectoryPicker) {
+    } else if (window.showDirectoryPicker) {
       try {
         const directoryHandle = await window.showDirectoryPicker()
         if (directoryHandle?.name) {

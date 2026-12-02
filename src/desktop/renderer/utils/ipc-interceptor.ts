@@ -1,6 +1,6 @@
 import { IPC_CHANNELS } from "../../constants/ipcChannels"
 import { DEBUG_LOG_CONFIG } from "../constants"
-import { toast, useDebugLogStore } from "../stores"
+import { toast, useAuthStore, useDebugLogStore } from "../stores"
 import { classifyAuthError, formatGeneralErrorMessage } from "./error-message"
 
 interface IpcErrorEventDetail {
@@ -51,6 +51,10 @@ export function installDesktopBridgeInterceptor(): () => void {
       if (classified.isGlobalToast) {
         toast.error(classified.message)
       }
+      return
+    }
+
+    if (/Your session has expired|You are signed out/i.test(detail.message) || !useAuthStore.getState().authState?.authenticated) {
       return
     }
 

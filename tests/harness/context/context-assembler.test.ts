@@ -450,6 +450,77 @@ describe("loadTurnSnapshot and assembleRequest", () => {
     ]);
     expect(currentOutput).toEqual(currentStep);
   });
+
+  it("sends prompt images as input_image when mediaInput is true", async () => {
+    const env: AgentsMdEnvironment = {
+      async resolvePath() {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+      async readTextFile() {
+        return "";
+      },
+    };
+    const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    const { snapshot } = await loadTurnSnapshot({
+      projectId: 1002,
+      model: "claude-sonnet",
+      prompt: "Look at this",
+      promptImages: [{ name: "shot.png", mime: "image/png", dataUrl }],
+      history: [],
+      workspacePath: "/repo",
+      environment: env,
+      mediaInput: true,
+      loadBlob: () => null,
+      readFileBase64: () => null,
+    });
+
+    const request = assembleRequest(snapshot, []);
+    expect(request.input[1]).toEqual({
+      type: "message",
+      role: "user",
+      content: [
+        { type: "input_text", text: "Look at this" },
+        { type: "input_image", image_url: dataUrl },
+      ],
+    });
+  });
+
+  it("replaces prompt images with text notes when mediaInput is false", async () => {
+    const env: AgentsMdEnvironment = {
+      async resolvePath() {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+      async readTextFile() {
+        return "";
+      },
+    };
+    const { snapshot } = await loadTurnSnapshot({
+      projectId: 1002,
+      model: "text-only",
+      prompt: "Look at these",
+      promptImages: [
+        { name: "a.png", mime: "image/png", dataUrl: "data:image/png;base64,AA==" },
+        { name: "b.jpg", mime: "image/jpeg", dataUrl: "data:image/jpeg;base64,AQ==" },
+      ],
+      history: [],
+      workspacePath: "/repo",
+      environment: env,
+      mediaInput: false,
+      loadBlob: () => null,
+      readFileBase64: () => null,
+    });
+
+    const request = assembleRequest(snapshot, []);
+    expect(request.input[1]).toEqual({
+      type: "message",
+      role: "user",
+      content: [
+        { type: "input_text", text: "Look at these" },
+        { type: "input_text", text: "Image a.png was attached but the current model does not support images." },
+        { type: "input_text", text: "Image b.jpg was attached but the current model does not support images." },
+      ],
+    });
+  });
 });
 
 it("advertises external search roots and read formats in the request sent to the model", async () => {

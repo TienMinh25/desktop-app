@@ -1,3 +1,4 @@
+import type { PromptImageAttachment } from "../../contracts/commands"
 import type { StoredContentPart } from "../../contracts/message-parts"
 import type { ChatToolDefinition, ResponseInputItem } from "../../domain/chat/types"
 import { loadAgentsMd, type AgentsMdEnvironment } from "./agents-md"
@@ -9,6 +10,8 @@ export interface TurnSnapshot {
   readonly projectId: number
   readonly model: string
   readonly prompt: string
+  readonly promptImages?: readonly PromptImageAttachment[]
+  readonly mediaInput?: boolean
   readonly tools: readonly ChatToolDefinition[]
   readonly instructions: readonly InstructionSection[]
   readonly history: readonly HistoryTurn[]
@@ -18,6 +21,7 @@ export interface LoadTurnSnapshotInput {
   projectId: number
   model: string
   prompt: string
+  promptImages?: readonly PromptImageAttachment[]
   history: readonly HistoryTurn[]
   tools?: readonly ChatToolDefinition[]
   workspacePath: string
@@ -90,6 +94,8 @@ export async function loadTurnSnapshot(input: LoadTurnSnapshotInput): Promise<Lo
     projectId: input.projectId,
     model: input.model,
     prompt: input.prompt,
+    ...(input.promptImages?.length ? { promptImages: structuredClone(input.promptImages) } : {}),
+    ...(input.mediaInput !== undefined ? { mediaInput: input.mediaInput } : {}),
     tools: structuredClone(input.tools ?? []),
     instructions,
     history,

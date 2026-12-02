@@ -27,7 +27,8 @@ import { getSystemDispatcher } from "../../infrastructure/http/system-ca"
 import { BackendHttpClient } from "../../infrastructure/http/backend-http-client"
 import { registerIpcHandler, setLogForwarder, type ForwardedLogEntry } from "../../infrastructure/logging/logger"
 import { createSession, deleteSession, isSessionInAssignedProject, listProjects, listSessions, renameSession, searchSidebar, syncProjects } from "./project-session-store"
-import { MEDIA_PROTOCOL_SCHEME, openAllowedMediaPath, parseMediaProtocolUrl, readReferencedMediaBlob } from "./media-store"
+import { MEDIA_PROTOCOL_SCHEME, openAllowedMediaPath, openLocalFilePath, parseMediaProtocolUrl, readReferencedMediaBlob } from "./media-store"
+import { searchWorkspaceFiles } from "./workspace-files"
 import { listSessionHistory } from "./message-store"
 import { PROJECT_SYNC_INTERVAL_MS } from "../constants/projectSync"
 import { migrate, openDb, type Db } from "../../infrastructure/db/sqlite"
@@ -213,6 +214,7 @@ function syncProjectsInBackground(): Promise<void> {
             removed = syncProjects(getDb(), await fetchProjects(getProjectsHttp()))
             projectSync = { syncedAt: Date.now(), error: null }
         } catch (cause) {
+            if (!(await getAuthService().getAuthState()).authenticated) return
             projectSync = { ...projectSync, error: cause instanceof Error ? cause.message : String(cause) }
         } finally {
             projectSyncRun = null
@@ -297,6 +299,19 @@ ipcMain.handle(IPC_CHANNELS.SESSIONS_HISTORY, async (event, sessionId: unknown) 
 ipcMain.handle(IPC_CHANNELS.MEDIA_OPEN_PATH, async (event, filePath: unknown) => {
     requireTrustedSender(event)
     return openAllowedMediaPath(getDb(), filePath, (targetPath) => shell.openPath(targetPath))
+})
+ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_LOCAL_FILE, async (event, filePath: unknown, workspacePath?: unknown) => {
+    requireTrustedSender(event)
+    return openLocalFilePath(
+        filePath,
+        workspacePath,
+        (targetPath) => shell.openPath(targetPath),
+        (targetPath) => shell.showItemInFolder(targetPath),
+    )
+})
+ipcMain.handle(IPC_CHANNELS.WORKSPACE_SEARCH_FILES, async (event, workspacePath: unknown, query: unknown) => {
+    requireTrustedSender(event)
+    return searchWorkspaceFiles(workspacePath, query)
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SIDEBAR_SEARCH, async (event, query: unknown) => {
     requireTrustedSender(event)
@@ -482,6 +497,7 @@ function createWindow() {
         minWidth: 960,
         minHeight: 600,
         frame: false,
+        fullscreenable: true,
         title: "C-CodeX Desktop",
         ...(icon ? { icon } : {}),
         autoHideMenuBar: true,
@@ -561,6 +577,10 @@ ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, (event) => {
 ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return
+    if (process.platform === "darwin") {
+        win.setFullScreen(!win.isFullScreen())
+        return
+    }
     if (win.isMaximized()) {
         win.unmaximize()
     } else {
@@ -596,9 +616,14 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGIN, async (event, value: unknow
     broadcastAuthState(state)
     return state
 }, { logArgs: false })
-registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGOUT, async (event) => {
+registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGOUT, async (event, options?: unknown) => {
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted authentication request")
-    return await getAuthService().logout()
+    const force =
+        typeof options === "object" &&
+        options !== null &&
+        "force" in options &&
+        (options as { force?: unknown }).force === true
+    return await getAuthService().logout(force ? { force: true } : undefined)
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.CONSENTS_GET_STATUS, async (event, language?: unknown) => {
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted consent request")

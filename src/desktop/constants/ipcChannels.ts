@@ -33,6 +33,8 @@ export const IPC_CHANNELS = {
   SESSIONS_DELETE: "sessions:delete",
   SESSIONS_HISTORY: "sessions:history",
   MEDIA_OPEN_PATH: "media:open-path",
+  SHELL_OPEN_LOCAL_FILE: "shell:open-local-file",
+  WORKSPACE_SEARCH_FILES: "workspace:search-files",
   SIDEBAR_SEARCH: "sidebar:search",
   APP_LOG_EVENT: "app:log-event",
   DEBUG_OPEN_LOG_WINDOW: "debug:open-log-window",

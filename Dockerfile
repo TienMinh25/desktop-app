@@ -1,9 +1,27 @@
+# ==============================================================================
+# C-CodeX Desktop Builder Image (Windows + macOS cross-build via Wine)
+# Usage:
+#   docker build -t ccodex-builder .
+#   docker run --rm --env-file .env -v "${PWD}/release:/app/release" ccodex-builder bun run build:win
+# ==============================================================================
 FROM electronuserland/builder:wine
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
+# IMPORTANT: Cache paths & Node extra CA bundle so Node/electron-builder trust corporate proxy CAs
 ENV XDG_CACHE_HOME=/root/.cache
 ENV ELECTRON_BUILDER_CACHE=/root/.cache/electron-builder
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+
+# IMPORTANT: Auto-detect & trust corporate TLS inspection Root CA (e.g. MWG) during build; no-op on public networks
+RUN set -e; \
+    for host in registry.npmjs.org github.com objects.githubusercontent.com; do \
+      if ! openssl s_client -connect "${host}:443" -servername "${host}" -verify_return_error </dev/null >/dev/null 2>&1; then \
+        openssl s_client -showcerts -connect "${host}:443" -servername "${host}" </dev/null 2>/dev/null \
+          | awk -v h="${host}" '/BEGIN CERTIFICATE/,/END CERTIFICATE/{ if(/BEGIN CERTIFICATE/){a++}; out="/usr/local/share/ca-certificates/proxy-" h "-" a ".crt"; print >out }'; \
+      fi; \
+    done; \
+    update-ca-certificates
 
 # Install Bun via npm (uses registry.npmjs.org)
 RUN npm install -g bun
@@ -34,8 +52,10 @@ ENV MCP_REGISTRY_BASE_URL=${MCP_REGISTRY_BASE_URL}
 ENV MCP_REGISTRY_API_VERSION=${MCP_REGISTRY_API_VERSION}
 ENV UPDATE_FEED_URL=${UPDATE_FEED_URL}
 
-# Seed SHASUMS256.txt-<version> from the installed electron package so cached Electron archives
-# validate locally without requiring an extra network fetch to github.com.
+# IMPORTANT: Entrypoint does 3 things on every `docker run`:
+#   1. Seeds Electron SHASUMS256.txt locally so cached archives validate offline.
+#   2. Runs the requested build command (`bun run build:win` / `build:mac` / `build:all`).
+#   3. Renames output folders (win-unpacked, mac, mac-arm64, mac-universal) to <ENV>_<OS>_DD_MM_YYYY_HH_mm.
 RUN cat <<'EOF' > /usr/local/bin/docker-entrypoint.sh
 #!/usr/bin/env bash
 set -euo pipefail
@@ -51,7 +71,44 @@ node -e '
     fs.writeFileSync(f, Object.entries(c).map(([k, h]) => h + " *" + k).join("\n") + "\n");
   }
 ' "$CACHE_DIR"
-exec "$@"
+"$@"
+
+# --- Auto-rename output folders (optional: remove this block to keep default win-unpacked / mac names) ---
+node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const releaseDir = "/app/release";
+  if (!fs.existsSync(releaseDir)) process.exit(0);
+  const env = (process.env.APP_ENV || "sit").trim().toUpperCase();
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date()).map((x) => [x.type, x.value])
+  );
+  const stamp = `${parts.day}_${parts.month}_${parts.year}_${parts.hour}_${parts.minute}`;
+  const targets = [
+    ["win-unpacked", "Win"],
+    ["mac", "Mac"],
+    ["mac-arm64", "Mac-arm64"],
+    ["mac-universal", "Mac-universal"],
+  ];
+  for (const [folder, label] of targets) {
+    const src = path.join(releaseDir, folder);
+    if (!fs.existsSync(src)) continue;
+    const targetName = `${env}_${label}_${stamp}`;
+    const dst = path.join(releaseDir, targetName);
+    if (fs.existsSync(dst)) fs.rmSync(dst, { recursive: true, force: true });
+    fs.renameSync(src, dst);
+    console.log(`Renamed ${folder} -> ${targetName}`);
+  }
+'
+# --- End auto-rename ---
 EOF
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 

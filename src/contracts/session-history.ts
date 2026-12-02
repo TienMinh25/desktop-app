@@ -23,6 +23,7 @@ export interface SessionHistoryTurn {
   state: SessionHistoryTurnState | null
   workspacePath: string | null
   prompt: string
+  userMedia?: SessionHistoryMedia[]
   assistantText: string
   toolCalls: SessionHistoryToolCall[]
   media: SessionHistoryMedia[]

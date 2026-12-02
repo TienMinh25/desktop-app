@@ -12,6 +12,10 @@
   position: relative;
 }
 
+.composer[hidden] {
+  display: none;
+}
+
 .chevronIcon {
   opacity: 0.5;
 }
@@ -42,9 +46,11 @@
   font-size: 13.5px;
   color: $text-primary;
   resize: none;
-  height: 40px;
+  min-height: 40px;
+  max-height: clamp(96px, 28vh, 220px);
   font-family: inherit;
   line-height: 1.4;
+  overflow-y: hidden;
 
   &::placeholder {
     color: $text-muted;
@@ -321,6 +327,170 @@
   background: currentColor;
 }
 
+/* Pending requests replace the composer without unmounting its draft state. */
+.permissionDock {
+  padding: 12px 14px 10px;
+  border: 1px solid var(--prompt-card-border);
+  border-radius: 16px;
+  background: var(--prompt-card-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--prompt-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.permissionDockHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.permissionDockToolRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: $text-secondary;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.permissionDockToolIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: $text-secondary;
+}
+
+.permissionDockToolName {
+  line-height: 1.2;
+}
+
+.dockStopButton {
+  height: 26px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid $border-color;
+  border-radius: 999px;
+  background: transparent;
+  color: $text-secondary;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--item-hover-bg);
+    color: $text-primary;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-primary;
+    outline-offset: 2px;
+  }
+}
+
+.dockStopIcon {
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.permissionDockPrompt {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: $text-primary;
+}
+
+.permissionDockResource {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: calc(6 * 1.45em + 16px);
+  overflow-y: auto;
+  border-radius: $radius-md;
+  background: $bg-secondary;
+  border: 1px solid $border-subtle;
+  color: $text-secondary;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.permissionDockActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.permissionDenyBtn,
+.permissionAllowBtn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+
+  &:focus-visible {
+    outline: 2px solid $accent-primary;
+    outline-offset: 2px;
+  }
+}
+
+.permissionDenyBtn {
+  border: 1px solid $border-color;
+  background: transparent;
+  color: $text-secondary;
+
+  &:hover {
+    background: $bg-elevated;
+    color: $text-primary;
+  }
+}
+
+.permissionAllowBtn {
+  border: 1px solid $text-primary;
+  background: $text-primary;
+  color: $bg-primary;
+  font-weight: 600;
+
+  &:hover {
+    border-color: $text-body;
+    background: $text-body;
+  }
+}
+
+.permissionKbd,
+.permissionKbdPrimary {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+}
+
+.permissionKbd {
+  background: $bg-elevated;
+  color: $text-secondary;
+}
+
+.permissionKbdPrimary {
+  background: $bg-primary;
+  color: $text-primary;
+}
+
 /* Attached Message Queue Section inside .promptCard */
 .messageQueueSection {
   margin: -12px -14px 2px;
@@ -333,6 +503,9 @@
 .messageQueueList {
   display: flex;
   flex-direction: column;
+  max-height: 108px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .messageQueueItem {
@@ -1026,4 +1199,118 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* @ File Mention Popover */
+.mentionPopover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid $border-color;
+  background: var(--bg-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+
+  :global([data-theme="light"]) & {
+    background: #ffffff;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+  }
+}
+
+.mentionItem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: $text-primary;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover,
+  &.mentionItemActive {
+    background: var(--item-hover-bg);
+  }
+}
+
+.mentionFileName {
+  font-weight: 500;
+  color: $text-primary;
+  flex-shrink: 0;
+}
+
+.mentionFileDir {
+  color: $text-muted;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mentionEmpty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: $text-muted;
+}
+
+/* Pasted Image Thumbnails inside .promptCard */
+.imagePreviewStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.imagePreviewItem {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  border: 1px solid $border-color;
+  overflow: hidden;
+  background: $bg-secondary;
+  flex-shrink: 0;
+}
+
+.imagePreviewThumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.imagePreviewRemove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(239, 68, 68, 0.9);
+  }
 }

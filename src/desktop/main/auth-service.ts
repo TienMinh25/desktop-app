@@ -12,7 +12,7 @@ import {
 import { buildLoggedHeaders } from "../../infrastructure/http/client-ip"
 import { getSystemDispatcher } from "../../infrastructure/http/system-ca"
 import { logger } from "../../infrastructure/logging/logger"
-import { AuthSessionStore } from "./auth-session-store"
+import type { AuthSessionStore } from "./auth-session-store"
 
 const AUTH_REQUEST_TIMEOUT_MS = 15_000
 
@@ -75,9 +75,12 @@ export class AuthService {
     return this.refreshInFlight
   }
 
-  logout(): Promise<{ remoteLogoutSucceeded: boolean }> {
+  logout(options?: { force?: boolean }): Promise<{ remoteLogoutSucceeded: boolean }> {
+    if (options?.force) {
+      return this.runSessionOperation(() => this.performLogout(true))
+    }
     if (!this.logoutInFlight) {
-      this.logoutInFlight = this.runSessionOperation(() => this.performLogout()).finally(() => {
+      this.logoutInFlight = this.runSessionOperation(() => this.performLogout(false)).finally(() => {
         this.logoutInFlight = null
       })
     }
@@ -88,21 +91,20 @@ export class AuthService {
     await this.runSessionOperation(() => this.clearSession())
   }
 
-  private async performLogout(): Promise<{ remoteLogoutSucceeded: boolean }> {
+  private async performLogout(force = false): Promise<{ remoteLogoutSucceeded: boolean }> {
     const session = await this.sessionStore.load().catch(() => null)
-    let remoteLogoutSucceeded = false
-    try {
-      if (session) {
+    let remoteLogoutSucceeded = true
+    if (session) {
+      if (force) {
+        remoteLogoutSucceeded = await this.requestLogout(session.tokens.access_token).catch(() => false)
+      } else {
         remoteLogoutSucceeded = await this.requestLogout(session.tokens.access_token)
       }
-    } catch {
-      // Local logout must succeed even when the backend is unavailable.
+    }
+    try {
+      await this.sessionStore.clear()
     } finally {
-      try {
-        await this.sessionStore.clear()
-      } finally {
-        this.onSessionExpired()
-      }
+      this.onSessionExpired()
     }
     return { remoteLogoutSucceeded }
   }
@@ -208,10 +210,14 @@ export class AuthService {
       })
       logger.apiResponse("POST", url, response.status, Date.now() - startedAt)
       await response.body?.cancel().catch(() => {})
+      if (response.status >= 500) {
+        throw new AuthServiceError(AUTH_SERVICE_UNAVAILABLE_MESSAGE, response.status, "request-failed")
+      }
       return response.ok
     } catch (error) {
       logger.apiError("POST", url, error, Date.now() - startedAt)
-      throw error
+      if (error instanceof AuthServiceError) throw error
+      throw new AuthServiceError(AUTH_SERVICE_UNAVAILABLE_MESSAGE, null, "request-failed")
     }
   }
 
