@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { ActiveTerm } from "../../../../../contracts/consents"
 import { APP_CONFIG } from "../../../constants"
 import { useModalFocusLock } from "../../../hooks/useModalFocusLock"
@@ -37,6 +37,12 @@ export function TermsModal({
       setHasScrolledToBottom(true)
     }
   }
+
+  // Terms shorter than the box never fire onScroll, so unlock once the content is laid out and fits
+  useEffect(() => {
+    const box = scrollboxRef.current
+    if (box && box.scrollHeight <= box.clientHeight + 25) setHasScrolledToBottom(true)
+  }, [activeTerms])
 
   const canContinue = hasScrolledToBottom && agreedTerms && agreedPrivacy && !isSubmitting
 
