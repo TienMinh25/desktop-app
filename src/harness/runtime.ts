@@ -20,7 +20,7 @@ export interface HarnessRuntimeOptions {
   permissions: PermissionManager
   createChatModel(modelName: string): ChatModel
   createExecutionEnvironment(workspacePath: string): ExecutionEnvironment
-  supportsMediaInput?(modelName: string): boolean
+  supportsMediaInput?(modelName: string): Promise<boolean>
   ensureMcpToolsRegistered?(workspacePath: string): Promise<void>
   askUser?(question: UserQuestion): Promise<string>
   cancelQuestionsForSession?(sessionId: string): void
@@ -178,7 +178,7 @@ export class HarnessRuntime {
         sessionId: command.sessionId,
         environment: activeEnvironment,
         todoScope,
-        mediaInput: this.options.supportsMediaInput?.(command.model) ?? false,
+        mediaInput: (await this.options.supportsMediaInput?.(command.model)) ?? false,
         updateTodos: (items) => {
           const todos = this.todoStates.upsert(todoScope.id, command.sessionId, items)
           emit({ type: HARNESS_EVENT_TYPES.TODO_UPDATED, requestId: command.requestId, sessionId: command.sessionId, scopeId: todoScope.id, scopeType: todoScope.type, todos })

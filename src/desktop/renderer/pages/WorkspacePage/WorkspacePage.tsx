@@ -62,6 +62,10 @@ export function WorkspacePage() {
     void loadModelCatalog()
   }, [refreshLspStatus, loadModelCatalog])
 
+  useEffect(() => {
+    void loadModelCatalog()
+  }, [loadModelCatalog])
+
   const visibleHistory = resolveHistoryTurns(history ?? [], turn, pendingTurns)
   const pane = chatPaneView({
     hasContent: Boolean(turn) || Boolean(queue?.length) || Boolean(pendingTurns?.length) || visibleHistory.length > 0,

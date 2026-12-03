@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer } from "electron"
 import type { HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import type { McpConnectorItem, McpListServersParams, McpListServersResponse } from "../../contracts/mcp-registry"
-import type { ModelCatalogItem } from "../../contracts/model-catalog"
 import type { AppUpdaterState } from "../../contracts/updater"
 import type { LspServerStatus, LspSettings } from "../../contracts/lsp"
 import type { AuthState } from "../../contracts/auth"
@@ -14,6 +13,7 @@ import type {
 } from "../../contracts/consents"
 import { IPC_CHANNELS } from "../constants/ipcChannels"
 import type { ProjectsListResult, SessionRow, SidebarSearchResult } from "../../contracts/projects"
+import type { ModelCatalogResult } from "../../contracts/model-catalog"
 import type { OpenMediaPathResult, SessionHistoryTurn } from "../../contracts/session-history"
 
 async function invokeChannel<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -59,8 +59,6 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.MCP_LIST_SERVERS, params),
   getMcpServerVersion: (serverName: string, version?: string): Promise<McpConnectorItem> =>
     invokeChannel(IPC_CHANNELS.MCP_GET_SERVER_VERSION, { serverName, version }),
-  listModelCatalog: (): Promise<ModelCatalogItem[]> =>
-    invokeChannel(IPC_CHANNELS.MODEL_CATALOG_LIST),
   listLspServers: (): Promise<LspServerStatus[]> =>
     invokeChannel(IPC_CHANNELS.LSP_LIST_SERVERS),
   rescanLspServers: (): Promise<LspServerStatus[]> =>
@@ -88,6 +86,8 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.send(IPC_CHANNELS.QUESTION_RESPONSE, { questionRequestId, answer }),
   listProjects: (): Promise<ProjectsListResult> =>
     invokeChannel(IPC_CHANNELS.PROJECTS_LIST),
+  listModelCatalog: (): Promise<ModelCatalogResult> =>
+    invokeChannel(IPC_CHANNELS.MODEL_CATALOG_LIST),
   listSessions: (projectId: string): Promise<SessionRow[]> =>
     invokeChannel(IPC_CHANNELS.SESSIONS_LIST, projectId),
   createSession: (projectId: string, title: string): Promise<SessionRow> =>

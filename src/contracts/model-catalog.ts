@@ -1,49 +1,50 @@
 import { z } from "zod"
 import { createApiSuccessEnvelopeSchema } from "./api-response"
 
-export const CatalogModelSchema = z
-  .object({
-    id: z.union([z.string(), z.number()]),
-    model_name: z.string().min(1),
-    release_date: z.string().optional(),
-    context_window: z.number().optional(),
-    max_output: z.number().optional(),
-    is_enable: z.boolean().optional(),
-    sort_order: z.number().optional(),
-    capabilities: z
-      .object({
-        attachment: z.boolean().optional(),
-        reasoning: z.boolean().optional(),
-        temperature: z.boolean().optional(),
-        tool_call: z.boolean().optional(),
-      })
-      .loose()
-      .optional(),
-  })
-  .loose()
+const ModelCatalogCapabilitiesSchema = z.object({
+  attachment: z.boolean(),
+  reasoning: z.boolean(),
+  temperature: z.boolean(),
+  tool_call: z.boolean(),
+}).loose()
 
-export const CatalogProviderSchema = z
-  .object({
-    id: z.union([z.string(), z.number()]),
-    provider_key: z.string(),
-    is_enable: z.boolean().optional(),
-    sort_order: z.number().optional(),
-    models: z.array(CatalogModelSchema),
-  })
-  .loose()
+const ModelCatalogModelSchema = z.object({
+  id: z.number(),
+  model_name: z.string().min(1),
+  capabilities: ModelCatalogCapabilitiesSchema,
+  context_window: z.number(),
+  max_output: z.number(),
+  is_enable: z.boolean(),
+  sort_order: z.number(),
+}).loose()
 
-export const ModelCatalogDataSchema = z
-  .object({
-    providers: z.array(CatalogProviderSchema),
-  })
-  .loose()
+const ModelCatalogProviderSchema = z.object({
+  id: z.number(),
+  provider_key: z.string(),
+  protocol: z.string(),
+  is_enable: z.boolean(),
+  sort_order: z.number(),
+  models: z.array(ModelCatalogModelSchema),
+}).loose()
 
-export const ModelCatalogEnvelopeSchema = createApiSuccessEnvelopeSchema(ModelCatalogDataSchema)
+// GET /api/v2/model-catalog
+export const ModelCatalogResponseSchema = createApiSuccessEnvelopeSchema(
+  z.object({
+    providers: z.array(ModelCatalogProviderSchema),
+  }).loose(),
+)
 
-export interface ModelCatalogItem {
-  id: string
-  name: string
-  description: string
-  providerKey?: string
-  isDefault?: boolean
+export type ModelCatalogResponse = z.input<typeof ModelCatalogResponseSchema>
+
+export interface ModelCatalogEntry {
+  modelName: string
+  providerKey: string
+  protocol: string
+  contextWindow: number
+  maxOutput: number
+}
+
+export interface ModelCatalogResult {
+  models: ModelCatalogEntry[]
+  error: string | null
 }

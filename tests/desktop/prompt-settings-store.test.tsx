@@ -1,0 +1,107 @@
+import { expect, test } from "bun:test"
+import { renderToStaticMarkup } from "react-dom/server"
+import type { ModelCatalogEntry, ModelCatalogResult } from "../../src/contracts/model-catalog"
+import { ModelEffortSelector } from "../../src/desktop/renderer/pages/WorkspacePage/components/PromptBar/components/ModelEffortSelector"
+import {
+  getPromptSendBlockedReason,
+  MODEL_CATALOG_ERROR_MESSAGE,
+  usePromptSettingsStore,
+} from "../../src/desktop/renderer/stores/workspace/prompt-settings.store"
+
+const CLAUDE: ModelCatalogEntry = {
+  modelName: "claude-sonnet",
+  providerKey: "anthropic-main",
+  protocol: "anthropic",
+  contextWindow: 200000,
+  maxOutput: 16384,
+}
+
+const GPT: ModelCatalogEntry = {
+  modelName: "gpt-5",
+  providerKey: "openai-main",
+  protocol: "openai-compatible",
+  contextWindow: 256000,
+  maxOutput: 32768,
+}
+
+function withDesktopMock(
+  listModelCatalog: () => Promise<ModelCatalogResult>,
+  run: () => void | Promise<void>,
+): Promise<void> {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window")
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { desktop: { listModelCatalog } },
+  })
+  return Promise.resolve()
+    .then(run)
+    .finally(() => {
+      usePromptSettingsStore.setState({ models: [], isCatalogLoading: false, catalogError: null, selectedModel: "" })
+      if (original) Object.defineProperty(globalThis, "window", original)
+      else Reflect.deleteProperty(globalThis, "window")
+    })
+}
+
+test("loadModelCatalog selects the first catalog model when the stored model is missing", async () => {
+  await withDesktopMock(
+    async () => ({ models: [CLAUDE, GPT], error: null }),
+    async () => {
+      usePromptSettingsStore.setState({ selectedModel: "legacy-missing-model" })
+      await usePromptSettingsStore.getState().actions.loadModelCatalog()
+
+      const state = usePromptSettingsStore.getState()
+      expect(state.selectedModel).toBe("claude-sonnet")
+      expect(state.models).toEqual([CLAUDE, GPT])
+      expect(state.catalogError).toBeNull()
+    },
+  )
+})
+
+test("loadModelCatalog preserves the stored model when it exists in the catalog", async () => {
+  await withDesktopMock(
+    async () => ({ models: [CLAUDE, GPT], error: null }),
+    async () => {
+      usePromptSettingsStore.setState({ selectedModel: "gpt-5" })
+      await usePromptSettingsStore.getState().actions.loadModelCatalog()
+
+      expect(usePromptSettingsStore.getState().selectedModel).toBe("gpt-5")
+    },
+  )
+})
+
+test("catalog load failure blocks prompt sending and picker shows error message until retry succeeds", async () => {
+  let attempt = 0
+  await withDesktopMock(
+    async () => {
+      attempt += 1
+      if (attempt === 1) return { models: [], error: "network down" }
+      return { models: [CLAUDE], error: null }
+    },
+    async () => {
+      await usePromptSettingsStore.getState().actions.loadModelCatalog()
+      const failedState = usePromptSettingsStore.getState()
+      expect(failedState.catalogError).toBe("network down")
+      expect(getPromptSendBlockedReason(failedState)).toBe(MODEL_CATALOG_ERROR_MESSAGE)
+
+      const html = renderToStaticMarkup(
+        <ModelEffortSelector
+          models={failedState.models}
+          selectedModel={failedState.selectedModel}
+          selectedEffort={failedState.selectedEffort}
+          isCatalogLoading={failedState.isCatalogLoading}
+          catalogError={failedState.catalogError}
+          onSelectModel={() => {}}
+          onSelectEffort={() => {}}
+          onRetryCatalog={() => {}}
+        />,
+      )
+      expect(html).toContain(MODEL_CATALOG_ERROR_MESSAGE)
+
+      await usePromptSettingsStore.getState().actions.loadModelCatalog()
+      const recoveredState = usePromptSettingsStore.getState()
+      expect(recoveredState.catalogError).toBeNull()
+      expect(recoveredState.selectedModel).toBe("claude-sonnet")
+      expect(getPromptSendBlockedReason(recoveredState)).toBeNull()
+    },
+  )
+})

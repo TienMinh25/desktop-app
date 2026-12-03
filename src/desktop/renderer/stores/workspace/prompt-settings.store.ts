@@ -1,4 +1,4 @@
-import type { ModelCatalogItem } from "../../../../contracts/model-catalog"
+import type { ModelCatalogEntry } from "../../../../contracts/model-catalog"
 import type { ApprovalMode } from "../../../../contracts/permissions"
 import {
   DEFAULT_EFFORT,
@@ -9,6 +9,8 @@ import {
 import { formatGeneralErrorMessage } from "../../utils/error-message"
 import { createPersistedAppStore } from "../create-store"
 
+export const MODEL_CATALOG_ERROR_MESSAGE = "Could not load the model list"
+
 const PROMPT_SETTINGS_ACTIONS = {
   SET_MODEL: "promptSettings/setModel",
   SET_EFFORT: "promptSettings/setEffort",
@@ -16,9 +18,9 @@ const PROMPT_SETTINGS_ACTIONS = {
   SET_SKIP_FULL_ACCESS_WARNING: "promptSettings/setSkipFullAccessWarning",
   SELECT_FOLDER: "promptSettings/selectFolder",
   CLEAR_FOLDER: "promptSettings/clearFolder",
-  CATALOG_LOADING: "promptSettings/catalogLoading",
-  CATALOG_LOADED: "promptSettings/catalogLoaded",
-  CATALOG_FAILED: "promptSettings/catalogFailed",
+  LOAD_CATALOG: "promptSettings/loadCatalog",
+  LOAD_CATALOG_SUCCESS: "promptSettings/loadCatalogSuccess",
+  LOAD_CATALOG_FAILED: "promptSettings/loadCatalogFailed",
 } as const
 
 export interface FolderItem {
@@ -26,11 +28,22 @@ export interface FolderItem {
   path: string
 }
 
+export function getPromptSendBlockedReason(state: {
+  catalogError: string | null
+  isCatalogLoading: boolean
+  models: readonly ModelCatalogEntry[]
+  selectedModel: string
+}): string | null {
+  if (state.catalogError) return MODEL_CATALOG_ERROR_MESSAGE
+  if (state.isCatalogLoading && state.models.length === 0) return "Loading the model list"
+  if (state.models.length === 0 || !state.selectedModel) return "No model available"
+  return null
+}
+
 interface PromptSettingsState {
-  // Only models from the backend catalog, a name outside it is rejected by the chat API
-  modelOptions: ModelCatalogItem[]
-  isModelCatalogLoading: boolean
-  modelCatalogError: string | null
+  models: ModelCatalogEntry[]
+  isCatalogLoading: boolean
+  catalogError: string | null
   selectedModel: string
   selectedEffort: ReasoningEffort
   approvalMode: ApprovalMode
@@ -78,77 +91,92 @@ export const usePromptSettingsStore = createPersistedAppStore<
   PersistedPromptSettings
 >(
   "PromptSettingsStore",
-  (set, get) => ({
-    modelOptions: [],
-    isModelCatalogLoading: false,
-    modelCatalogError: null,
-    // Empty until the catalog loads, sending is blocked meanwhile
-    selectedModel: "",
-    selectedEffort: DEFAULT_EFFORT,
-    approvalMode: "manual",
-    skipFullAccessWarning: false,
-    selectedFolder: null,
-    recentFolders: loadLegacyRecentFolders(),
+  (set) => {
+    let catalogLoadInFlight: Promise<void> | null = null
 
-    actions: {
-      loadModelCatalog: async () => {
-        if (get().isModelCatalogLoading) return
-        set({ isModelCatalogLoading: true }, false, PROMPT_SETTINGS_ACTIONS.CATALOG_LOADING)
-        try {
-          const models = await window.desktop.listModelCatalog()
-          if (models.length === 0) {
-            // Keep the saved choice for when the admin enables models again
-            set({ modelOptions: [], modelCatalogError: null, isModelCatalogLoading: false }, false, PROMPT_SETTINGS_ACTIONS.CATALOG_LOADED)
-            return
-          }
-          const currentSelected = get().selectedModel
-          const hasCurrent = models.some((m) => m.name === currentSelected)
-          const defaultModel = models.find((m) => m.isDefault)?.name ?? models[0]!.name
+    return {
+      models: [],
+      isCatalogLoading: false,
+      catalogError: null,
+      selectedModel: "",
+      selectedEffort: DEFAULT_EFFORT,
+      approvalMode: "manual",
+      skipFullAccessWarning: false,
+      selectedFolder: null,
+      recentFolders: loadLegacyRecentFolders(),
+
+      actions: {
+        loadModelCatalog: () => {
+          if (catalogLoadInFlight) return catalogLoadInFlight
+          set({ isCatalogLoading: true, catalogError: null }, false, PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG)
+          const run = (async () => {
+            try {
+              const result = await window.desktop.listModelCatalog()
+              if (result.error !== null) {
+                set(
+                  { models: [], isCatalogLoading: false, catalogError: result.error },
+                  false,
+                  PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG_FAILED,
+                )
+                return
+              }
+              set(
+                (state) => {
+                  const hasSelected = result.models.some((model) => model.modelName === state.selectedModel)
+                  return {
+                    models: result.models,
+                    selectedModel: hasSelected ? state.selectedModel : (result.models[0]?.modelName ?? ""),
+                    isCatalogLoading: false,
+                    catalogError: null,
+                  }
+                },
+                false,
+                PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG_SUCCESS,
+              )
+            } catch (cause) {
+              set(
+                {
+                  models: [],
+                  isCatalogLoading: false,
+                  catalogError: formatGeneralErrorMessage(cause, MODEL_CATALOG_ERROR_MESSAGE),
+                },
+                false,
+                PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG_FAILED,
+              )
+            }
+          })().finally(() => { catalogLoadInFlight = null })
+          catalogLoadInFlight = run
+          return run
+        },
+
+        setSelectedModel: (selectedModel) =>
+          set({ selectedModel }, false, PROMPT_SETTINGS_ACTIONS.SET_MODEL),
+        setSelectedEffort: (selectedEffort) =>
+          set({ selectedEffort }, false, PROMPT_SETTINGS_ACTIONS.SET_EFFORT),
+        setApprovalMode: (approvalMode) =>
+          set({ approvalMode }, false, PROMPT_SETTINGS_ACTIONS.SET_APPROVAL_MODE),
+        setSkipFullAccessWarning: (skipFullAccessWarning) =>
+          set({ skipFullAccessWarning }, false, PROMPT_SETTINGS_ACTIONS.SET_SKIP_FULL_ACCESS_WARNING),
+
+        selectFolder: (folder) =>
           set(
-            {
-              modelOptions: models,
-              modelCatalogError: null,
-              selectedModel: hasCurrent ? currentSelected : defaultModel,
-              isModelCatalogLoading: false,
+            (state) => {
+              const filtered = state.recentFolders.filter((item) => item.path !== folder.path)
+              return {
+                selectedFolder: folder,
+                recentFolders: [folder, ...filtered].slice(0, WORKSPACE_CONFIG.MAX_RECENT_FOLDERS),
+              }
             },
             false,
-            PROMPT_SETTINGS_ACTIONS.CATALOG_LOADED,
-          )
-        } catch (error) {
-          set(
-            { modelCatalogError: formatGeneralErrorMessage(error), isModelCatalogLoading: false },
-            false,
-            PROMPT_SETTINGS_ACTIONS.CATALOG_FAILED,
-          )
-        }
+            PROMPT_SETTINGS_ACTIONS.SELECT_FOLDER,
+          ),
+
+        clearSelectedFolder: () =>
+          set({ selectedFolder: null }, false, PROMPT_SETTINGS_ACTIONS.CLEAR_FOLDER),
+
       },
-
-      setSelectedModel: (selectedModel) =>
-        set({ selectedModel }, false, PROMPT_SETTINGS_ACTIONS.SET_MODEL),
-      setSelectedEffort: (selectedEffort) =>
-        set({ selectedEffort }, false, PROMPT_SETTINGS_ACTIONS.SET_EFFORT),
-      setApprovalMode: (approvalMode) =>
-        set({ approvalMode }, false, PROMPT_SETTINGS_ACTIONS.SET_APPROVAL_MODE),
-      setSkipFullAccessWarning: (skipFullAccessWarning) =>
-        set({ skipFullAccessWarning }, false, PROMPT_SETTINGS_ACTIONS.SET_SKIP_FULL_ACCESS_WARNING),
-
-      selectFolder: (folder) =>
-        set(
-          (state) => {
-            const filtered = state.recentFolders.filter((item) => item.path !== folder.path)
-            return {
-              selectedFolder: folder,
-              recentFolders: [folder, ...filtered].slice(0, WORKSPACE_CONFIG.MAX_RECENT_FOLDERS),
-            }
-          },
-          false,
-          PROMPT_SETTINGS_ACTIONS.SELECT_FOLDER,
-        ),
-
-      clearSelectedFolder: () =>
-        set({ selectedFolder: null }, false, PROMPT_SETTINGS_ACTIONS.CLEAR_FOLDER),
-    },
-  }),
+    }
+  },
   {
     name: "ccodex-prompt-settings",
     partialize: (state) => ({
