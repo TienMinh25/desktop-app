@@ -3,6 +3,7 @@ import { MainLayout } from "../../components/layout/MainLayout/MainLayout"
 import {
   resolveHistoryTurns,
   toast,
+  useAuthStore,
   useChatStore,
   useCustomizeStore,
   useProjectStore,
@@ -29,6 +30,7 @@ export function chatPaneView(input: {
 }
 
 export function WorkspacePage() {
+  const isAuthenticated = useAuthStore((state) => Boolean(state.authState?.authenticated))
   const loadError = useProjectStore((state) => state.loadError)
   const selectedProjectId = useProjectStore((state) => state.selectedProjectId)
   const sessions = useProjectStore((state) => state.sessions)
@@ -46,14 +48,17 @@ export function WorkspacePage() {
   const hasEnabledLspServer = useCustomizeStore((state) => state.hasEnabledLspServer)
   const { openCustomize, refreshLspStatus } = useCustomizeStore((state) => state.actions)
   const loadModelCatalog = usePromptSettingsStore((state) => state.actions.loadModelCatalog)
+  const restoreFolderForSession = usePromptSettingsStore((state) => state.actions.restoreFolderForSession)
 
   const activeSession = sessions.find(
     (s) => s.id === activeSessionId && s.projectId === selectedProjectId,
   )
 
   useEffect(() => {
-    if (loadError) toast.error(`Could not load projects from backend: ${loadError}`)
-  }, [loadError])
+    if (loadError && isAuthenticated) {
+      toast.error(`Could not load projects from backend: ${loadError}`)
+    }
+  }, [loadError, isAuthenticated])
 
   useEffect(() => subscribeHarness(), [subscribeHarness])
 
@@ -65,6 +70,14 @@ export function WorkspacePage() {
   useEffect(() => {
     void loadModelCatalog()
   }, [loadModelCatalog])
+
+  useEffect(() => {
+    if (!activeSessionId) return
+    const lastWorkspacePath = [...(history ?? [])]
+      .reverse()
+      .find((item) => item.workspacePath)?.workspacePath ?? null
+    restoreFolderForSession(activeSessionId, lastWorkspacePath)
+  }, [activeSessionId, history, restoreFolderForSession])
 
   const visibleHistory = resolveHistoryTurns(history ?? [], turn, pendingTurns)
   const pane = chatPaneView({
@@ -84,6 +97,13 @@ export function WorkspacePage() {
             <>
               <div className={styles.chatTopHeader}>
                 <span>{activeSession?.title ?? "New chat"}</span>
+                {turn?.isStreaming && (
+                  <span
+                    className={styles.headerStreamingSpinner}
+                    role="status"
+                    aria-label="Streaming response"
+                  />
+                )}
               </div>
               <ConversationStream
                 key={activeSessionId ?? undefined}

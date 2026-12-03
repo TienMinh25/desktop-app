@@ -29,7 +29,7 @@ declare global {
     selectFolder: () => Promise<SelectedFolderInfo | null>
     getAuthState: () => Promise<AuthState>
     login: (username: string, password: string) => Promise<AuthState>
-    logout: () => Promise<{ remoteLogoutSucceeded: boolean }>
+    logout: (options?: { force?: boolean }) => Promise<{ remoteLogoutSucceeded: boolean }>
     getConsentStatus: (language?: string) => Promise<ConsentStatusData>
     getActiveTerms: (params?: { language?: string; type?: "mandatory" | "optional" }) => Promise<ActiveTerm[]>
     submitConsent: (payload: SubmitConsentRequest) => Promise<ConsentRecord>
@@ -66,6 +66,8 @@ declare global {
     deleteSession: (sessionId: string) => Promise<void>
     listSessionHistory: (sessionId: string) => Promise<SessionHistoryTurn[]>
     openMediaPath: (filePath: string) => Promise<OpenMediaPathResult>
+    openLocalFile: (filePath: string, workspacePath?: string | null) => Promise<OpenMediaPathResult | { ok: true; revealed: true }>
+    searchWorkspaceFiles: (workspacePath: string, query: string) => Promise<Array<{ path: string; name: string; dir: string }>>
     searchSidebar: (query: string) => Promise<SidebarSearchResult>
     openLogWindow: () => Promise<void>
     getLogHistory: () => Promise<

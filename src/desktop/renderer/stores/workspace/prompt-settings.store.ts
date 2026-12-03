@@ -18,6 +18,8 @@ const PROMPT_SETTINGS_ACTIONS = {
   SET_SKIP_FULL_ACCESS_WARNING: "promptSettings/setSkipFullAccessWarning",
   SELECT_FOLDER: "promptSettings/selectFolder",
   CLEAR_FOLDER: "promptSettings/clearFolder",
+  RESTORE_SESSION_FOLDER: "promptSettings/restoreSessionFolder",
+  DELETE_SESSION_FOLDER: "promptSettings/deleteSessionFolder",
   LOAD_CATALOG: "promptSettings/loadCatalog",
   LOAD_CATALOG_SUCCESS: "promptSettings/loadCatalogSuccess",
   LOAD_CATALOG_FAILED: "promptSettings/loadCatalogFailed",
@@ -50,6 +52,7 @@ interface PromptSettingsState {
   skipFullAccessWarning: boolean
   selectedFolder: FolderItem | null
   recentFolders: FolderItem[]
+  sessionFolders: Record<string, FolderItem>
 
   actions: {
     loadModelCatalog: () => Promise<void>
@@ -57,8 +60,20 @@ interface PromptSettingsState {
     setSelectedEffort: (effort: ReasoningEffort) => void
     setApprovalMode: (mode: ApprovalMode) => void
     setSkipFullAccessWarning: (skip: boolean) => void
-    selectFolder: (folder: FolderItem) => void
-    clearSelectedFolder: () => void
+    selectFolder: (folder: FolderItem, sessionId?: string | null) => void
+    clearSelectedFolder: (sessionId?: string | null) => void
+    bindFolderToSession: (sessionId: string) => void
+    restoreFolderForSession: (sessionId: string, fallbackWorkspacePath?: string | null) => void
+    removeSessionFolder: (sessionId: string) => void
+  }
+}
+
+function folderFromPath(workspacePath: string): FolderItem {
+  const trimmed = workspacePath.trim().replace(/[\\/]+$/, "")
+  const parts = trimmed.split(/[\\/]/).filter(Boolean)
+  return {
+    name: parts[parts.length - 1] ?? trimmed,
+    path: trimmed,
   }
 }
 
@@ -83,7 +98,7 @@ function loadLegacyRecentFolders(): FolderItem[] {
 
 type PersistedPromptSettings = Pick<
   PromptSettingsState,
-  "selectedModel" | "selectedEffort" | "approvalMode" | "skipFullAccessWarning" | "selectedFolder" | "recentFolders"
+  "selectedModel" | "selectedEffort" | "approvalMode" | "skipFullAccessWarning" | "selectedFolder" | "recentFolders" | "sessionFolders"
 >
 
 export const usePromptSettingsStore = createPersistedAppStore<
@@ -104,6 +119,7 @@ export const usePromptSettingsStore = createPersistedAppStore<
       skipFullAccessWarning: false,
       selectedFolder: null,
       recentFolders: loadLegacyRecentFolders(),
+      sessionFolders: {},
 
       actions: {
         loadModelCatalog: () => {
@@ -158,21 +174,83 @@ export const usePromptSettingsStore = createPersistedAppStore<
         setSkipFullAccessWarning: (skipFullAccessWarning) =>
           set({ skipFullAccessWarning }, false, PROMPT_SETTINGS_ACTIONS.SET_SKIP_FULL_ACCESS_WARNING),
 
-        selectFolder: (folder) =>
+        selectFolder: (folder, sessionId) =>
           set(
             (state) => {
               const filtered = state.recentFolders.filter((item) => item.path !== folder.path)
               return {
                 selectedFolder: folder,
                 recentFolders: [folder, ...filtered].slice(0, WORKSPACE_CONFIG.MAX_RECENT_FOLDERS),
+                ...(sessionId
+                  ? { sessionFolders: { ...state.sessionFolders, [sessionId]: folder } }
+                  : {}),
               }
             },
             false,
             PROMPT_SETTINGS_ACTIONS.SELECT_FOLDER,
           ),
 
-        clearSelectedFolder: () =>
-          set({ selectedFolder: null }, false, PROMPT_SETTINGS_ACTIONS.CLEAR_FOLDER),
+        clearSelectedFolder: (sessionId) =>
+          set(
+            (state) => {
+              if (!sessionId || !(sessionId in state.sessionFolders)) {
+                return { selectedFolder: null }
+              }
+              const nextSessionFolders = { ...state.sessionFolders }
+              delete nextSessionFolders[sessionId]
+              return { selectedFolder: null, sessionFolders: nextSessionFolders }
+            },
+            false,
+            PROMPT_SETTINGS_ACTIONS.CLEAR_FOLDER,
+          ),
+
+        bindFolderToSession: (sessionId) =>
+          set(
+            (state) => {
+              if (!state.selectedFolder) return state
+              return {
+                sessionFolders: { ...state.sessionFolders, [sessionId]: state.selectedFolder },
+              }
+            },
+            false,
+            PROMPT_SETTINGS_ACTIONS.SELECT_FOLDER,
+          ),
+
+        restoreFolderForSession: (sessionId, fallbackWorkspacePath) =>
+          set(
+            (state) => {
+              const saved = state.sessionFolders[sessionId]
+              if (saved) {
+                if (state.selectedFolder?.path === saved.path) return state
+                return { selectedFolder: saved }
+              }
+              const trimmedFallback = fallbackWorkspacePath?.trim()
+              if (trimmedFallback) {
+                const derived = folderFromPath(trimmedFallback)
+                const filtered = state.recentFolders.filter((item) => item.path !== derived.path)
+                return {
+                  selectedFolder: derived,
+                  recentFolders: [derived, ...filtered].slice(0, WORKSPACE_CONFIG.MAX_RECENT_FOLDERS),
+                  sessionFolders: { ...state.sessionFolders, [sessionId]: derived },
+                }
+              }
+              return state
+            },
+            false,
+            PROMPT_SETTINGS_ACTIONS.RESTORE_SESSION_FOLDER,
+          ),
+
+        removeSessionFolder: (sessionId) =>
+          set(
+            (state) => {
+              if (!(sessionId in state.sessionFolders)) return state
+              const nextSessionFolders = { ...state.sessionFolders }
+              delete nextSessionFolders[sessionId]
+              return { sessionFolders: nextSessionFolders }
+            },
+            false,
+            PROMPT_SETTINGS_ACTIONS.DELETE_SESSION_FOLDER,
+          ),
 
       },
     }
@@ -186,6 +264,7 @@ export const usePromptSettingsStore = createPersistedAppStore<
       skipFullAccessWarning: state.skipFullAccessWarning,
       selectedFolder: state.selectedFolder,
       recentFolders: state.recentFolders,
+      sessionFolders: state.sessionFolders,
     }),
   },
 )

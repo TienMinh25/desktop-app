@@ -42,8 +42,8 @@ contextBridge.exposeInMainWorld("desktop", {
   getAuthState: (): Promise<AuthState> => invokeChannel(IPC_CHANNELS.AUTH_GET_STATE),
   login: (username: string, password: string): Promise<AuthState> =>
     invokeChannel(IPC_CHANNELS.AUTH_LOGIN, { username, password }),
-  logout: (): Promise<{ remoteLogoutSucceeded: boolean }> =>
-    invokeChannel(IPC_CHANNELS.AUTH_LOGOUT),
+  logout: (options?: { force?: boolean }): Promise<{ remoteLogoutSucceeded: boolean }> =>
+    invokeChannel(IPC_CHANNELS.AUTH_LOGOUT, options),
   getConsentStatus: (language = "en"): Promise<ConsentStatusData> =>
     invokeChannel(IPC_CHANNELS.CONSENTS_GET_STATUS, language),
   getActiveTerms: (params?: { language?: string; type?: "mandatory" | "optional" }): Promise<ActiveTerm[]> =>
@@ -100,6 +100,10 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.SESSIONS_HISTORY, sessionId),
   openMediaPath: (filePath: string): Promise<OpenMediaPathResult> =>
     invokeChannel(IPC_CHANNELS.MEDIA_OPEN_PATH, filePath),
+  openLocalFile: (filePath: string, workspacePath?: string | null): Promise<OpenMediaPathResult | { ok: true; revealed: true }> =>
+    invokeChannel(IPC_CHANNELS.SHELL_OPEN_LOCAL_FILE, filePath, workspacePath ?? null),
+  searchWorkspaceFiles: (workspacePath: string, query: string): Promise<Array<{ path: string; name: string; dir: string }>> =>
+    invokeChannel(IPC_CHANNELS.WORKSPACE_SEARCH_FILES, workspacePath, query),
   searchSidebar: (query: string): Promise<SidebarSearchResult> =>
     invokeChannel(IPC_CHANNELS.SIDEBAR_SEARCH, query),
   subscribeProjectsChanged: (listener: (result: ProjectsListResult) => void): (() => void) => {

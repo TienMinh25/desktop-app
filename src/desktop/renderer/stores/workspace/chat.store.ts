@@ -1,4 +1,4 @@
-import { SubmitPromptCommandSchema } from "../../../../contracts/commands"
+import { SubmitPromptCommandSchema, type PromptImageAttachment } from "../../../../contracts/commands"
 import type { HarnessEvent } from "../../../../contracts/events"
 import { HARNESS_COMMAND_TYPES, HARNESS_EVENT_TYPES } from "../../../../contracts/message-types"
 import type { ApprovalMode } from "../../../../contracts/permissions"
@@ -30,6 +30,7 @@ export interface QueuedPromptItem {
   model?: string
   workspacePath?: string
   approvalMode?: ApprovalMode
+  images?: PromptImageAttachment[]
 }
 
 export function canManageQueuedPrompt(sessionId: string, item: QueuedPromptItem): boolean {
@@ -42,12 +43,14 @@ type PromptSubmission = {
   model: string
   workspacePath?: string
   approvalMode: ApprovalMode
+  images?: PromptImageAttachment[]
 }
 
 export interface TurnState {
   requestId: string
   sessionId: string
   prompt: string
+  images?: PromptImageAttachment[]
   assistantText: string
   isStreaming: boolean
   error: string | null
@@ -145,6 +148,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
   const deletedSessions = new Set<string>()
   // Reserve the session while a submission is in transit to the harness.
   const pendingSubmissions = new Map<string, string>()
+  const pendingSubmissionImages = new Map<string, PromptImageAttachment[]>()
   const cancelRequested = new Set<string>()
 
   const isBusy = (sessionId: string) =>
@@ -155,6 +159,9 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
     remaining?: QueuedPromptItem[],
   ) => {
     pendingSubmissions.set(submission.sessionId, submission.requestId)
+    if (submission.images?.length) {
+      pendingSubmissionImages.set(`${submission.sessionId}:${submission.requestId}`, submission.images)
+    }
     if (remaining) {
       set((state) => ({
         queuedPrompts: { ...state.queuedPrompts, [submission.sessionId]: remaining },
@@ -178,22 +185,33 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
       model: next.model,
       workspacePath: next.workspacePath,
       approvalMode: next.approvalMode,
+      ...(next.images?.length ? { images: next.images } : {}),
     }, remaining)
   }
 
   const startQcPrompt = (item: QueuedPromptItem, message: string) => {
-    set((state) => ({
-      turns: {
-        ...state.turns,
-        [QC_MOCK_SESSION_ID]: {
-          ...newTurn({ ...item, sessionId: QC_MOCK_SESSION_ID }),
-          assistantText: `[QC Mock] ${message}: "${item.prompt}"`,
-          question: state.turns[QC_MOCK_SESSION_ID]?.question ?? null,
-          todos: state.turns[QC_MOCK_SESSION_ID]?.todos ?? [],
-          toolStatus: "Simulating streaming response…",
+    set((state) => {
+      const currentTurn = state.turns[QC_MOCK_SESSION_ID]
+      const prevPending = state.pendingHistoryTurns[QC_MOCK_SESSION_ID] ?? []
+      const nextPending =
+        currentTurn && !prevPending.some((t) => t.requestId === currentTurn.requestId)
+          ? [...prevPending, currentTurn]
+          : prevPending
+      return {
+        pendingHistoryTurns: {
+          ...state.pendingHistoryTurns,
+          [QC_MOCK_SESSION_ID]: nextPending,
         },
-      },
-    }), false, CHAT_ACTIONS.INIT_QC_MOCK)
+        turns: {
+          ...state.turns,
+          [QC_MOCK_SESSION_ID]: {
+            ...newTurn({ ...item, sessionId: QC_MOCK_SESSION_ID }),
+            assistantText: `[QC Mock] ${message}: "${item.prompt}"`,
+            toolStatus: "Simulating streaming response…",
+          },
+        },
+      }
+    }, false, CHAT_ACTIONS.INIT_QC_MOCK)
   }
 
   const readHistory = async (sessionId: string): Promise<SessionHistoryTurn[] | null> => {
@@ -253,9 +271,39 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
     return loaded
   }
 
+  const pendingDeltas = new Map<string, { sessionId: string; requestId: string; text: string }>()
+  let deltaFlushFrame: number | null = null
+
+  const flushPendingDeltas = () => {
+    if (deltaFlushFrame !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(deltaFlushFrame)
+      deltaFlushFrame = null
+    }
+    if (pendingDeltas.size === 0) return
+    const batch = Array.from(pendingDeltas.values())
+    pendingDeltas.clear()
+    set(
+      (state) => {
+        let nextTurns = state.turns
+        for (const item of batch) {
+          nextTurns = updateMatchingTurn(nextTurns, item.sessionId, item.requestId, (turn) => ({
+            ...turn,
+            assistantText: turn.assistantText + item.text,
+          }))
+        }
+        return nextTurns === state.turns ? state : { turns: nextTurns }
+      },
+      false,
+      HARNESS_EVENT_TYPES.ASSISTANT_DELTA,
+    )
+  }
+
   const handleEvent = (event: HarnessEvent) => {
     if (event.type === HARNESS_EVENT_TYPES.PONG || event.type === HARNESS_EVENT_TYPES.HARNESS_READY) return
     if ("sessionId" in event && (event.sessionId === QC_MOCK_SESSION_ID || deletedSessions.has(event.sessionId))) return
+    if (event.type !== HARNESS_EVENT_TYPES.ASSISTANT_DELTA) {
+      flushPendingDeltas()
+    }
     switch (event.type) {
       case HARNESS_EVENT_TYPES.HARNESS_EXITED: {
         // A streaming turn shows the loss on itself, prompts queued behind a finished turn need a toast
@@ -314,13 +362,16 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
         const { sessionId, requestId } = event
         const wasSubmitted = pendingSubmissions.get(sessionId) === requestId
         if (wasSubmitted) pendingSubmissions.delete(sessionId)
+        const imageKey = `${sessionId}:${requestId}`
+        const images = pendingSubmissionImages.get(imageKey)
+        if (images) pendingSubmissionImages.delete(imageKey)
         set(
           (state) => ({
             queuedPrompts: {
               ...state.queuedPrompts,
               [sessionId]: (state.queuedPrompts[sessionId] ?? []).filter((item) => item.requestId !== requestId),
             },
-            ...replaceTurn(state, newTurn(event)),
+            ...replaceTurn(state, { ...newTurn(event), ...(images ? { images } : {}) }),
           }),
           false,
           event.type,
@@ -329,6 +380,22 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
         return
       }
       case HARNESS_EVENT_TYPES.ASSISTANT_DELTA:
+        if (typeof requestAnimationFrame === "function") {
+          const key = `${event.sessionId}:${event.requestId}`
+          const existing = pendingDeltas.get(key)
+          if (existing) {
+            existing.text += event.text
+          } else {
+            pendingDeltas.set(key, { sessionId: event.sessionId, requestId: event.requestId, text: event.text })
+          }
+          if (deltaFlushFrame === null) {
+            deltaFlushFrame = requestAnimationFrame(() => {
+              deltaFlushFrame = null
+              flushPendingDeltas()
+            })
+          }
+          return
+        }
         set(
           (state) => ({
             turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
@@ -636,6 +703,12 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
               ...turn,
               permission: null,
             })),
+            pendingHistoryTurns: {
+              ...state.pendingHistoryTurns,
+              [sessionId]: (state.pendingHistoryTurns[sessionId] ?? []).map((turn) =>
+                turn.requestId === requestId ? { ...turn, permission: null } : turn,
+              ),
+            },
           }),
           false,
           CHAT_ACTIONS.PERMISSION_RESPONSE,
@@ -656,6 +729,21 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
                   ? `${turn.assistantText}\n\n✓ Selected answer: ${answer}`
                   : turn.assistantText,
             })),
+            pendingHistoryTurns: {
+              ...state.pendingHistoryTurns,
+              [sessionId]: (state.pendingHistoryTurns[sessionId] ?? []).map((turn) =>
+                turn.requestId === requestId
+                  ? {
+                      ...turn,
+                      question: null,
+                      assistantText:
+                        sessionId === QC_MOCK_SESSION_ID
+                          ? `${turn.assistantText ? `${turn.assistantText}\n\n` : ""}✓ Selected answer: ${answer}`
+                          : turn.assistantText,
+                    }
+                  : turn,
+              ),
+            },
           }),
           false,
           CHAT_ACTIONS.QUESTION_RESPONSE,
@@ -665,40 +753,78 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
       initQcMockSession: () => {
         set(
           (state) => ({
+            history: {
+              ...state.history,
+              [QC_MOCK_SESSION_ID]: state.history[QC_MOCK_SESSION_ID] ?? [
+                {
+                  sessionId: QC_MOCK_SESSION_ID,
+                  requestId: "qc-mock-history-1",
+                  userSeq: 1,
+                  assistantSeq: 2,
+                  state: "completed",
+                  workspacePath: "C:\\Users\\demo\\auth-service",
+                  prompt:
+                    "Implement a complete user authentication flow with email/password login, registration, password reset, and email verification. Use JWT tokens for session management and bcrypt for password hashing.",
+                  assistantText: [
+                    "### Authentication Plan",
+                    "",
+                    "Cấu hình hiện nằm trong **`src/config.ts`** và tài liệu chi tiết tại [file docs](abcd.docx):",
+                    "",
+                    "- `JWT_SECRET`: khóa ký token bắt buộc trong môi trường production.",
+                    "- `ACCESS_TOKEN_TTL`: thời gian sống token, mặc định `15m`.",
+                    "- `BCRYPT_ROUNDS`: độ phức tạp hash mật khẩu, mặc định `12`.",
+                    "",
+                    "Ví dụ chạy thử nhanh:",
+                    "",
+                    "```sh",
+                    "NODE_ENV=development JWT_SECRET=dev-secret PORT=8080 npm start",
+                    "```",
+                    "",
+                    "| Biến | Dev | Production |",
+                    "|---|---|---|",
+                    "| `NODE_ENV` | `development` | `production` |",
+                    "| `JWT_SECRET` | Secret cục bộ | Secret quản lý qua Vault |",
+                    "| `PORT` | `3000` | `8080` |",
+                    "",
+                    "> Lưu ý: Luôn ưu tiên lưu refresh token ở `HttpOnly` cookie để tránh XSS.",
+                  ].join("\n"),
+                  toolCalls: [
+                    { callId: "qc-tool-1", name: "read src/config.ts", status: "done" },
+                    { callId: "qc-tool-2", name: "grep JWT_SECRET", status: "done" },
+                    { callId: "qc-tool-3", name: "edit src/auth/service.ts", status: "done" },
+                    { callId: "qc-tool-4", name: "shell npm test", status: "error" },
+                  ],
+                  media: [
+                    {
+                      kind: "file",
+                      name: "Authentication Spec (abcd.docx)",
+                      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                      bytes: 24576,
+                      path: "C:\\temp\\abcd.docx",
+                    },
+                  ],
+                  errorMessage: null,
+                  updatedAt: Date.now(),
+                },
+              ],
+            },
             turns: {
               ...state.turns,
               [QC_MOCK_SESSION_ID]: state.turns[QC_MOCK_SESSION_ID] ?? {
                 requestId: "qc-mock-request-1",
                 sessionId: QC_MOCK_SESSION_ID,
-                prompt:
-                  "Implement a complete user authentication flow with email/password login, registration, password reset, and email verification. Use JWT tokens for session management and bcrypt for password hashing.",
-                assistantText: [
-                  "### Authentication Plan",
-                  "",
-                  "Cấu hình hiện nằm trong **`src/config.ts`** và được đọc từ `process.env`:",
-                  "",
-                  "- `JWT_SECRET`: khóa ký token bắt buộc trong môi trường production.",
-                  "- `ACCESS_TOKEN_TTL`: thời gian sống token, mặc định `15m`.",
-                  "- `BCRYPT_ROUNDS`: độ phức tạp hash mật khẩu, mặc định `12`.",
-                  "",
-                  "Ví dụ chạy thử nhanh:",
-                  "",
-                  "```sh",
-                  "NODE_ENV=development JWT_SECRET=dev-secret PORT=8080 npm start",
-                  "```",
-                  "",
-                  "| Biến | Dev | Production |",
-                  "|---|---|---|",
-                  "| `NODE_ENV` | `development` | `production` |",
-                  "| `JWT_SECRET` | Secret cục bộ | Secret quản lý qua Vault |",
-                  "| `PORT` | `3000` | `8080` |",
-                  "",
-                  "> Lưu ý: Luôn ưu tiên lưu refresh token ở `HttpOnly` cookie để tránh XSS.",
-                ].join("\n"),
+                prompt: "Run auth integration tests and verify session storage preferences.",
+                assistantText: "",
                 isStreaming: true,
                 error: null,
-                warnings: [],
-                permission: null,
+                warnings: ["Context usage is at 78% of the model window."],
+                permission: {
+                  id: "qc-mock-perm-1",
+                  tool: "shell",
+                  action: "run command",
+                  resource: "npm run test:integration -- --filter=auth",
+                  reason: "Run authentication integration test suite to verify token refresh behavior.",
+                },
                 question: {
                   id: "qc-mock-question-1",
                   prompt:
@@ -714,7 +840,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
                   { id: "qc-todo-2", content: "Implement JWT token generation and validation", status: "in_progress", priority: "high" },
                   { id: "qc-todo-3", content: "Add rate limiting headers to login endpoint", status: "pending", priority: "medium" },
                 ],
-                toolStatus: "Read 5 files, analyzed existing auth structure",
+                toolStatus: "Read 5 files, waiting for permission…",
               },
             },
             queuedPrompts: {
@@ -727,6 +853,14 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
                 {
                   requestId: "qc-q-2",
                   prompt: "Add rate limiting headers to the login endpoint response",
+                },
+                {
+                  requestId: "qc-q-3",
+                  prompt: "Audit refresh token rotation on concurrent API calls",
+                },
+                {
+                  requestId: "qc-q-4",
+                  prompt: "Document auth error codes in API reference",
                 },
               ],
             },

@@ -81,14 +81,16 @@ function buildTurn(sessionId: string, first: MessageRow, next: MessageRow | null
     }
   }
 
+  const userMedia: SessionHistoryMedia[] = []
   const media: SessionHistoryMedia[] = []
-  collectMedia(userParts, media)
+  collectMedia(userParts, userMedia)
   collectMedia(assistantParts, media)
 
   return {
     ...identity,
     state: unreadable ? "failed" : assistant?.state ?? null,
     prompt: extractUserText(userParts),
+    ...(userMedia.length > 0 ? { userMedia } : {}),
     assistantText: textChunks.join(""),
     toolCalls,
     media,

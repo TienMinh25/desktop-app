@@ -25,7 +25,7 @@ export function ProjectSidebar() {
   const sessions = useProjectStore((state) => state.sessions)
   const activeSessionId = useProjectStore((state) => state.activeSessionId)
   const expandedProjects = useProjectStore((state) => state.expandedProjects)
-  const { selectProject, toggleExpandProject, selectSession, createNewChat, renameSession, deleteSession } =
+  const { toggleExpandProject, selectSession, createNewChat, renameSession, deleteSession } =
     useProjectStore((state) => state.actions)
 
   const isCustomizeActive = useCustomizeStore((state) => state.isOpen)
@@ -171,8 +171,6 @@ export function ProjectSidebar() {
                     className={`${styles.projectSelect} ${isSelected ? styles.active : ""}`}
                     aria-expanded={isExpanded}
                     onClick={() => {
-                      closeCustomize()
-                      selectProject(project.id)
                       toggleExpandProject(project.id)
                     }}
                   >
@@ -245,7 +243,7 @@ export function ProjectSidebar() {
                       e.stopPropagation()
                       setSearchQuery("")
                       closeCustomize()
-                      createNewChat(project.id)
+                      createNewChat(project.id, { focusPrompt: true })
                     }}
                   >
                     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">

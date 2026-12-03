@@ -607,6 +607,57 @@ describe("SqliteTurnStore SQLite-specific guarantees", () => {
     })).toThrow("Unpaired user message at seq 1 in session s1")
     expect(db.prepare("SELECT seq, parts_json FROM messages").all()).toEqual([{ seq: 1, parts_json: parts }])
   })
+
+  it("rejects prompt images over 5,000,000 bytes and deduplicates smaller prompt images across turns", () => {
+    const { harness, db } = createSqliteHarness()
+    harness.createSession("s1")
+
+    const oversized = Buffer.alloc(5_000_001, 0x41)
+    expect(() =>
+      harness.store.beginTurn({
+        sessionId: "s1",
+        clientRequestId: "req-oversized",
+        prompt: "Too big",
+        workspacePath: "/repo",
+        images: [
+          {
+            name: "huge.png",
+            mime: "image/png",
+            dataUrl: `data:image/png;base64,${oversized.toString("base64")}`,
+          },
+        ],
+      }),
+    ).toThrow("5000000")
+
+    expect(db.prepare("SELECT count(*) AS n FROM messages").get()).toEqual({ n: 0 })
+    expect(db.prepare("SELECT count(*) AS n FROM media_blob").get()).toEqual({ n: 0 })
+    expect(db.prepare("SELECT count(*) AS n FROM artifacts").get()).toEqual({ n: 0 })
+
+    const small = Buffer.from("same-prompt-image")
+    const smallUrl = `data:image/png;base64,${small.toString("base64")}`
+    const smallSha = createHash("sha256").update(small).digest("hex")
+
+    const t1 = harness.store.beginTurn({
+      sessionId: "s1",
+      clientRequestId: "req-1",
+      prompt: "First with image",
+      workspacePath: "/repo",
+      images: [{ name: "one.png", mime: "image/png", dataUrl: smallUrl }],
+    })
+    harness.store.finishTurn(t1.turn, { state: "completed" })
+
+    const t2 = harness.store.beginTurn({
+      sessionId: "s1",
+      clientRequestId: "req-2",
+      prompt: "Second with same image",
+      workspacePath: "/repo",
+      images: [{ name: "two.png", mime: "image/png", dataUrl: smallUrl }],
+    })
+    harness.store.finishTurn(t2.turn, { state: "completed" })
+
+    expect(db.prepare("SELECT count(*) AS n FROM media_blob").get()).toEqual({ n: 1 })
+    expect(harness.store.loadBlob(smallSha)).toEqual(small)
+  })
 })
 
 describe("mediaArtifacts", () => {

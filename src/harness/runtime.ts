@@ -155,6 +155,7 @@ export class HarnessRuntime {
         clientRequestId: command.requestId,
         prompt: command.prompt,
         workspacePath,
+        images: command.images,
       })
       if (!begun.created) return
       turn = begun.turn
@@ -194,6 +195,7 @@ export class HarnessRuntime {
         projectId: begun.projectId,
         model: command.model,
         prompt: command.prompt,
+        promptImages: command.images,
         history: begun.history,
         tools: this.options.tools.definitions(toolContext),
         workspacePath,
