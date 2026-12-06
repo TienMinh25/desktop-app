@@ -58,14 +58,19 @@ export interface ChatToolDefinition {
 
 export interface ResponsesRequest {
   project_id: number
-  model: string
+  model?: string
   input: ResponseInputItem[]
+  instructions?: string
+  max_output_tokens?: number
   tools?: ChatToolDefinition[]
 }
 
+export type ChatFinishReason = "stop" | "tool_calls"
+
 export type ChatStreamEvent =
   | { type: "text.delta"; text: string }
-  | { type: "response.output-items"; items: ResponseOutputItem[] }
+  | { type: "reasoning.delta"; text: string }
+  | { type: "response.output-items"; items: ResponseOutputItem[]; finishReason: ChatFinishReason }
   | { type: "stream.finished" }
 
 export interface ChatModel {
@@ -74,5 +79,6 @@ export interface ChatModel {
 }
 
 export interface ChatClientConfig {
-  model: string
+  modelId: number
+  reasoningEffort?: string
 }

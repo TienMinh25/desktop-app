@@ -508,7 +508,7 @@ it("drains edited renderer prompts after cancellation, completion and failure", 
     useToastStore.getState().actions.dismissToast()
     emit({ ...first, type: "chat.started" })
     for (const prompt of ["second", "third", "fourth", "discard"]) {
-      actions.sendPrompt({ sessionId: "s1", prompt, model: "model", approvalMode: "manual" })
+      actions.sendPrompt({ sessionId: "s1", prompt, model: "model", modelId: 1, approvalMode: "manual" })
     }
     const [second, third, fourth, discard] = store().queuedPrompts.s1!
     actions.editQueuedPrompt("s1", third!.requestId, "edited")
@@ -550,7 +550,7 @@ it("keeps QC history, queue, answers and session edits in the renderer", async (
     const mock = useChatStore.getState().turns[id]!
     actions.respondToQuestion(id, mock.requestId, mock.question!.id, "Skip")
     actions.respondToPermission(id, mock.requestId, "permission", "deny")
-    actions.sendPrompt({ sessionId: id, prompt: "qc", model: "model", approvalMode: "manual" })
+    actions.sendPrompt({ sessionId: id, prompt: "qc", model: "model", modelId: 1, approvalMode: "manual" })
     const queued = useChatStore.getState().queuedPrompts[id]!.at(-1)!
     actions.sendQueuedPromptNow(id, queued.requestId)
     actions.stopGeneration(id)
@@ -581,5 +581,17 @@ it("shows a harness-queued prompt that fails before starting after the previous 
     expect(store().queuedPrompts.s1).toEqual([])
     expect(store().turns.s1).toMatchObject({ ...second, isStreaming: false, error: "Could not start turn." })
     expect(store().pendingHistoryTurns.s1).toMatchObject([{ ...first, isStreaming: false }])
+  })
+})
+
+
+it("forwards model ID and reasoning effort and blocks a missing ID", async () => {
+  const commands: HarnessCommand[] = []
+  await withDesktopMock({ sendHarnessCommand(command: HarnessCommand) { commands.push(command) } }, () => {
+    const send = useChatStore.getState().actions.sendPrompt
+    send({ sessionId: "s1", prompt: "hello", model: "model", modelId: 42, reasoningEffort: "high", approvalMode: "manual" })
+    expect(commands[0]).toMatchObject({ type: "chat.submit", modelId: 42, reasoningEffort: "high" })
+    send({ sessionId: "s2", prompt: "hello", model: "model", modelId: 0, approvalMode: "manual" })
+    expect(commands).toHaveLength(1)
   })
 })

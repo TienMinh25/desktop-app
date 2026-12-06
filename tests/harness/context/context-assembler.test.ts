@@ -450,6 +450,40 @@ describe("loadTurnSnapshot and assembleRequest", () => {
     ]);
     expect(currentOutput).toEqual(currentStep);
   });
+
+  it("sends prompt images as input_image", async () => {
+    const env: AgentsMdEnvironment = {
+      async resolvePath() {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      },
+      async readTextFile() {
+        return "";
+      },
+    };
+    const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    const { snapshot } = await loadTurnSnapshot({
+      projectId: 1002,
+      model: "claude-sonnet",
+      prompt: "Look at this",
+      promptImages: [{ name: "shot.png", mime: "image/png", dataUrl }],
+      history: [],
+      workspacePath: "/repo",
+      environment: env,
+      loadBlob: () => null,
+      readFileBase64: () => null,
+    });
+
+    const request = assembleRequest(snapshot, []);
+    expect(request.input[1]).toEqual({
+      type: "message",
+      role: "user",
+      content: [
+        { type: "input_text", text: "Look at this" },
+        { type: "input_image", image_url: dataUrl },
+      ],
+    });
+  });
+
 });
 
 it("advertises external search roots and read formats in the request sent to the model", async () => {
@@ -486,4 +520,18 @@ it("advertises external search roots and read formats in the request sent to the
   expect(read?.description).toContain("PDF");
   expect(read?.description).toContain("Office");
   expect(read?.description).toContain("outside the workspace");
+});
+
+
+it("drops prior reasoning while retaining current reasoning steps", () => {
+  const oldReasoning = { type: "reasoning", id: "old", reasoning: { text: "old" } };
+  const currentReasoning = { type: "reasoning", id: "current", reasoning: { text: "current" } };
+  const message = { type: "message" as const, role: "assistant" as const, content: "answer" };
+  const request = assembleRequest({
+    projectId: 1, model: "test", prompt: "next", tools: [], instructions: [],
+    history: [{ userSeq: 1, assistantSeq: 2, state: "completed", items: [oldReasoning, message] }],
+  }, [currentReasoning]);
+  expect(request.input).not.toContainEqual(oldReasoning);
+  expect(request.input).toContainEqual(message);
+  expect(request.input).toContainEqual(currentReasoning);
 });

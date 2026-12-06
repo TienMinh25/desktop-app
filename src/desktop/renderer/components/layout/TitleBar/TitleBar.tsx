@@ -165,8 +165,8 @@ export function TitleBar({ title = APP_CONFIG.APP_TITLE }: TitleBarProps) {
       <button
         className={`${styles.macDot} ${styles.macDotMaximize}`}
         type="button"
-        title="Maximize"
-        aria-label="Maximize"
+        title="Toggle Full Screen"
+        aria-label="Toggle Full Screen"
         onClick={() => window.desktop?.maximizeWindow()}
       >
         <svg className={styles.macDotIcon} viewBox="0 0 12 12" fill="none">

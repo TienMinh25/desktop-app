@@ -196,15 +196,21 @@ function ServerRow({ server, command, isSaving, custom = false, onCommandChange,
           {custom ? <>
             <button className={styles.textButton} type="button" onClick={onEdit} disabled={isSaving}>Edit</button>
             <button className={styles.textButtonDanger} type="button" onClick={onRemove} disabled={isSaving}>Remove</button>
-          </> : <label className={styles.toggleLabel}>
-            <span className={styles.toggleText}>{server.requestedEnabled ? "On" : "Off"}</span>
+          </> : <label
+            className={styles.toggleLabel}
+            title={!server.installed ? "Install this language server on your machine to enable it" : undefined}
+          >
+            <span className={styles.toggleText}>{server.installed && server.requestedEnabled ? "On" : "Off"}</span>
             <span className={styles.switchControl}>
               <input
                 className={styles.switchInput}
                 type="checkbox"
-                checked={server.requestedEnabled}
-                disabled={isSaving}
-                onChange={(event) => onToggle?.(event.target.checked)}
+                checked={server.installed && server.requestedEnabled}
+                disabled={isSaving || !server.installed}
+                onChange={(event) => {
+                  if (!server.installed) return
+                  onToggle?.(event.target.checked)
+                }}
                 aria-label={`Enable ${server.language} language server`}
               />
               <span className={styles.switchTrack} aria-hidden="true">

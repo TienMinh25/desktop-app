@@ -93,7 +93,7 @@ for (const milestone of ["begin", "calls", "first-output"]) {
               async *stream(request) {
                 inputs.push(request.input);
                 yield {
-                  type: "response.output-items",
+                  type: "response.output-items", finishReason: "stop",
                   items: [
                     {
                       type: "message",
@@ -110,7 +110,7 @@ for (const milestone of ["begin", "calls", "first-output"]) {
             },
           });
           runtime.submit({
-            type: "chat.submit",
+            type: "chat.submit", modelId: 1,
             sessionId: "s1",
             requestId: "next",
             model: "test",

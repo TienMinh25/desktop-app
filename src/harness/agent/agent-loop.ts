@@ -42,12 +42,14 @@ export class AgentLoop {
       const advertisedTools = new Set((request.tools ?? []).map((tool) => tool.name))
 
       let outputItems: ResponseOutputItem[] | undefined
+      let finishReason: "stop" | "tool_calls" | undefined
       for await (const event of model.stream(request, input.signal)) {
         if (event.type === "text.delta") {
           assistantText += event.text
           input.onTextDelta(event.text)
         } else if (event.type === "response.output-items") {
           outputItems = event.items
+          finishReason = event.finishReason
         }
       }
 
@@ -58,6 +60,9 @@ export class AgentLoop {
 
       rejectLocalOnlyItems(outputItems)
       const calls = extractFunctionCalls(outputItems)
+      if ((finishReason === "tool_calls") !== (calls.length > 0)) {
+        throw new Error("Model finish reason does not match its function calls")
+      }
       if (calls.length === 0) {
         return { finalBatch: outputItems, assistantText }
       }

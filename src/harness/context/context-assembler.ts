@@ -24,11 +24,16 @@ export function assembleRequest(
       .map((section) => section.kind === "agents_md" ? `AGENTS.md from the workspace:\n${section.text}` : section.text)
       .join("\n\n"),
   }
-  const historyItems: ResponseInputItem[] = snapshot.history.flatMap((turn) => turn.items)
+  const historyItems: ResponseInputItem[] = snapshot.history.flatMap((turn) => turn.items.filter((item) => item.type !== "reasoning"))
   const currentPrompt: ResponseInputItem = {
     type: "message",
     role: "user",
-    content: snapshot.prompt,
+    content: snapshot.promptImages?.length
+      ? [
+          { type: "input_text", text: snapshot.prompt },
+          ...snapshot.promptImages.map((img) => ({ type: "input_image" as const, image_url: img.dataUrl })),
+        ]
+      : snapshot.prompt,
   }
 
   const tools = options?.final || snapshot.tools.length === 0 ? undefined : [...snapshot.tools]

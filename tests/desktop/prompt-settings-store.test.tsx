@@ -9,6 +9,7 @@ import {
 } from "../../src/desktop/renderer/stores/workspace/prompt-settings.store"
 
 const CLAUDE: ModelCatalogEntry = {
+  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
   modelName: "claude-sonnet",
   providerKey: "anthropic-main",
   protocol: "anthropic",
@@ -17,6 +18,7 @@ const CLAUDE: ModelCatalogEntry = {
 }
 
 const GPT: ModelCatalogEntry = {
+  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
   modelName: "gpt-5",
   providerKey: "openai-main",
   protocol: "openai-compatible",

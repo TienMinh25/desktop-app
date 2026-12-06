@@ -153,3 +153,35 @@ test("only the assistant row owns the turn state and session-scoped request ID",
   failTurn.run("x".repeat(500))
   insert.run("s1", 4, "assistant", "running", "req-2")
 })
+
+test("moveLegacyDbFiles moves the DB, its WAL files and backups into the db folder once", async () => {
+  const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs")
+  const { moveLegacyDbFiles } = await import("../../src/infrastructure/db/sqlite")
+  const home = mkdtempSync(join(tmpdir(), "ccodex-home-"))
+  const dbDir = join(home, "db")
+  for (const name of ["ccodex.db", "ccodex.db-wal", "ccodex.db-shm"]) writeFileSync(join(home, name), name)
+  mkdirSync(join(home, "backups"))
+  writeFileSync(join(home, "backups", "ccodex.v1.db"), "b")
+
+  moveLegacyDbFiles(home, dbDir)
+
+  for (const name of ["ccodex.db", "ccodex.db-wal", "ccodex.db-shm"]) {
+    expect(readFileSync(join(dbDir, name), "utf8")).toBe(name)
+    expect(existsSync(join(home, name))).toBe(false)
+  }
+  expect(existsSync(join(dbDir, "backups", "ccodex.v1.db"))).toBe(true)
+
+  // A DB already in the db folder wins: a stray old file is left alone
+  writeFileSync(join(home, "ccodex.db"), "stray")
+  moveLegacyDbFiles(home, dbDir)
+  expect(readFileSync(join(dbDir, "ccodex.db"), "utf8")).toBe("ccodex.db")
+  expect(existsSync(join(home, "ccodex.db"))).toBe(true)
+})
+
+test("CCODEX_DB_PATH must be absolute when set", async () => {
+  const { validate } = await import("../../src/infrastructure/config/environment")
+  expect(validate({}).CCODEX_DB_PATH).toBe("")
+  expect(validate({ CCODEX_DB_PATH: " C:\\data\\c.db " }).CCODEX_DB_PATH).toBe("C:\\data\\c.db")
+  expect(validate({ CCODEX_DB_PATH: "/var/c.db" }).CCODEX_DB_PATH).toBe("/var/c.db")
+  expect(() => validate({ CCODEX_DB_PATH: "data/c.db" })).toThrow("CCODEX_DB_PATH: must be an absolute path")
+})

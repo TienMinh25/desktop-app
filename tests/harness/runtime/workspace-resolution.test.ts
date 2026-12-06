@@ -29,7 +29,7 @@ it("runs a prompt from the user's home directory when no workspace was selected"
     async *stream() {
       yield { type: "text.delta", text: "done" };
       yield {
-        type: "response.output-items",
+        type: "response.output-items", finishReason: "stop",
         items: [
           { type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] },
         ],
@@ -57,7 +57,7 @@ it("runs a prompt from the user's home directory when no workspace was selected"
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r1",
     sessionId: "s1",
     prompt: "Create a file",
@@ -118,7 +118,7 @@ it("persists each turn's workspace before starting it and completes after the fi
       createChatModel: () => ({
         async *stream() {
           yield {
-            type: "response.output-items",
+            type: "response.output-items", finishReason: "stop",
             items: [{ type: "message", role: "assistant", content: "done" }],
           };
         },
@@ -133,7 +133,7 @@ it("persists each turn's workspace before starting it and completes after the fi
     });
 
     const command = {
-      type: "chat.submit",
+      type: "chat.submit", modelId: 1,
       sessionId: "s1",
       prompt: "Hello",
       model: "test",

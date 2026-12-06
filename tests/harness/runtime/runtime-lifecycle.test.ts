@@ -29,7 +29,7 @@ class TrackingEnvironment extends LocalExecutionEnvironment {
 
 function functionCall(name: string, argumentsValue: unknown, callId: string): ChatStreamEvent {
   return {
-    type: "response.output-items",
+    type: "response.output-items", finishReason: "tool_calls",
     items: [
       {
         type: "function_call",
@@ -44,7 +44,7 @@ function functionCall(name: string, argumentsValue: unknown, callId: string): Ch
 
 function assistantOutput(text: string): ChatStreamEvent {
   return {
-    type: "response.output-items",
+    type: "response.output-items", finishReason: "stop",
     items: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
   };
 }
@@ -101,7 +101,7 @@ it("serializes prompts for the same session", async () => {
     },
   });
   const command = {
-    type: "chat.submit" as const,
+    type: "chat.submit" as const, modelId: 1,
     requestId: "first",
     sessionId: "same-session",
     prompt: "one",
@@ -148,7 +148,7 @@ it("emits chat.failed and closes the execution environment when model creation f
     },
   });
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "failed",
     sessionId: "session",
     prompt: "hello",
@@ -176,7 +176,7 @@ it("commits model aborts as failed and closes the model", async () => {
   const store = new InMemoryTurnStore(1002);
   const events: HarnessEvent[] = [];
   const command: SubmitPromptCommand = {
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "aborted",
     sessionId: "s1",
     prompt: "hello",
@@ -280,7 +280,7 @@ it("passes the selected approval mode from chat command through runtime to permi
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "approval",
     sessionId: "approval-session",
     prompt: "write",
@@ -353,7 +353,7 @@ it("routes an inline question answer back into the model tool result", async () 
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "question-request",
     sessionId: "question-session",
     prompt: "Ask me",
@@ -408,7 +408,7 @@ it("emits chat.started only after beginTurn succeeds and turns TurnConflictError
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-conflict",
     sessionId: "s1",
     prompt: "hello",
@@ -428,7 +428,7 @@ it.each(["running", "completed", "failed", "interrupted"] as const)(
   (state) => {
     const store = new InMemoryTurnStore(1002);
     const command: SubmitPromptCommand = {
-      type: "chat.submit",
+      type: "chat.submit", modelId: 1,
       requestId: "repeated",
       sessionId: "s1",
       prompt: "hello",
@@ -492,7 +492,7 @@ it("emits context.warning after chat.started when AGENTS.md triggers a warning",
     });
 
     runtime.submit({
-      type: "chat.submit",
+      type: "chat.submit", modelId: 1,
       requestId: "req-warn",
       sessionId: "s-warn",
       prompt: "hi",
@@ -550,7 +550,7 @@ it("tries a failed finish after the completed write throws and emits chat.failed
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-finish-err",
     sessionId: "s-finish",
     prompt: "hi",
@@ -607,7 +607,7 @@ it("a rolled back completed write leaves the session usable for the next prompt"
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r1",
     sessionId: "s-retry",
     prompt: "hi",
@@ -615,7 +615,7 @@ it("a rolled back completed write leaves the session usable for the next prompt"
     approvalMode: "manual",
   });
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r2",
     sessionId: "s-retry",
     prompt: "again",
@@ -686,7 +686,7 @@ it("emits chat.failed and never chat.completed when appendSteps fails", async ()
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-append-err",
     sessionId: "s-append",
     prompt: "hi",
@@ -741,7 +741,7 @@ it("stops before executing a tool when the session disappears", async () => {
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-gone",
     sessionId: "s-gone",
     prompt: "hi",
@@ -791,7 +791,7 @@ it("fails a tool call on round 25 before persisting or executing it", async () =
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "limit",
     sessionId: "s-limit",
     prompt: "echo",
@@ -855,7 +855,7 @@ it("stores read media as blob for small images and path reference for PDFs", asy
         round += 1;
         if (round === 1) {
           yield {
-            type: "response.output-items",
+            type: "response.output-items", finishReason: "tool_calls",
             items: [
               {
                 type: "function_call",
@@ -890,7 +890,6 @@ it("stores read media as blob for small images and path reference for PDFs", asy
       turns: trackedStore,
       tools,
       permissions: new PermissionManager(() => {}),
-      supportsMediaInput: async () => true,
       createChatModel: () => model,
       createExecutionEnvironment: (path) => new TrackingEnvironment(path),
       emit(event) {
@@ -900,7 +899,7 @@ it("stores read media as blob for small images and path reference for PDFs", asy
     });
 
     runtime.submit({
-      type: "chat.submit",
+      type: "chat.submit", modelId: 1,
       requestId: "req-media",
       sessionId: "s-media",
       prompt: "Read both",
@@ -988,7 +987,7 @@ it("Stop cancels the running turn: stored as failed Cancelled, chat.failed emitt
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r1",
     sessionId: "s-stop",
     prompt: "long task",
@@ -998,7 +997,7 @@ it("Stop cancels the running turn: stored as failed Cancelled, chat.failed emitt
   await streaming;
   runtime.cancelSession({ type: "chat.cancel", sessionId: "s-stop" });
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r2",
     sessionId: "s-stop",
     prompt: "next",

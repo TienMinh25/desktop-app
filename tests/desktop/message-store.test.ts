@@ -3,12 +3,16 @@ import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { expect, test } from "bun:test"
 import { encodeParts, type StoredMessagePart } from "../../src/contracts/message-parts"
 import { listSessionHistory } from "../../src/desktop/main/message-store"
+import { searchWorkspaceFiles } from "../../src/desktop/main/workspace-files"
 import {
   isAllowedArtifactPath,
   openAllowedMediaPath,
+  openLocalFilePath,
+  resolveLocalFilePath,
   parseMediaProtocolUrl,
   parseMediaSha256,
   readReferencedMediaBlob,
@@ -69,7 +73,7 @@ test("listSessionHistory returns the agent loop's tool statuses and assistant te
           { type: "output_text", text: "Bash was denied." },
         ],
       }]
-      yield { type: "response.output-items", items }
+      yield { type: "response.output-items", items, finishReason: round === 1 ? "tool_calls" : "stop" }
     },
   }, {
     buildRequest: () => ({ project_id: 1, model: "test", input: [], tools: tools.definitions() }),
@@ -511,4 +515,110 @@ test("listSessionHistory shows a model refusal as the answer text", () => {
   insert.run(2, "assistant", encodeParts([{ type: "message", role: "assistant", content: [{ type: "refusal", refusal: "I can't help with that." }] } as never]), 20)
 
   expect(listSessionHistory(db, "s1")[0]).toMatchObject({ prompt: "Do it", assistantText: "I can't help with that." })
+})
+
+test("resolveLocalFilePath handles macOS and Windows file URLs, absolute and relative paths, and rejects UNC/schemes", () => {
+  // macOS / POSIX
+  expect(
+    resolveLocalFilePath("file:///Users/flash/Downloads/C-CodeX%20v2/transcript.docx#L10-L20", null, "darwin"),
+  ).toBe("/Users/flash/Downloads/C-CodeX v2/transcript.docx")
+  expect(resolveLocalFilePath("/Users/flash/docs/spec.docx#L5", null, "darwin")).toBe("/Users/flash/docs/spec.docx")
+  expect(resolveLocalFilePath("docs/spec.docx", "/Users/flash/repo", "darwin")).toBe("/Users/flash/repo/docs/spec.docx")
+  expect(resolveLocalFilePath("file://evil.example/share/a.docx", null, "darwin")).toBeNull()
+  expect(resolveLocalFilePath("https://example.com/a.docx", null, "darwin")).toBeNull()
+  expect(resolveLocalFilePath("//server/share/a.docx", null, "darwin")).toBeNull()
+
+  // Windows
+  expect(
+    resolveLocalFilePath("file:///C:/Users/demo/My%20Docs/transcript.docx", null, "win32"),
+  ).toBe("C:\\Users\\demo\\My Docs\\transcript.docx")
+  expect(
+    resolveLocalFilePath("file://localhost/D:/Work/C-CodeX%20v2/spec.pdf#page=2", null, "win32"),
+  ).toBe("D:\\Work\\C-CodeX v2\\spec.pdf")
+  expect(resolveLocalFilePath("C:\\Users\\demo\\spec.docx", null, "win32")).toBe("C:\\Users\\demo\\spec.docx")
+  expect(resolveLocalFilePath("docs/spec.docx", "C:\\Users\\demo\\repo", "win32")).toBe("C:\\Users\\demo\\repo\\docs\\spec.docx")
+  expect(resolveLocalFilePath("\\\\server\\share\\a.docx", null, "win32")).toBeNull()
+  expect(resolveLocalFilePath("file://server/share/a.docx", null, "win32")).toBeNull()
+})
+
+test("openLocalFilePath opens allowlisted files, reveals others, and rejects missing/directory/UNC/remote targets", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ccodex-local-file-")))
+  const spacedDir = join(dir, "C-CodeX v2")
+  mkdirSync(spacedDir)
+  const docxPath = join(spacedDir, "transcript.docx")
+  const pngPath = join(spacedDir, "diagram.png")
+  const tsPath = join(spacedDir, "index.ts")
+  const missingPath = join(spacedDir, "missing.docx")
+  const htmlPath = join(spacedDir, "page.html")
+  const svgPath = join(spacedDir, "icon.svg")
+  const noExtPath = join(spacedDir, "binaryfile")
+  const commandPath = join(spacedDir, "run.command")
+  const scriptPath = join(spacedDir, "run.sh")
+  const winBatPath = join(spacedDir, "run.bat")
+  writeFileSync(docxPath, "docx-bytes")
+  writeFileSync(pngPath, "png-bytes")
+  writeFileSync(tsPath, "export const x = 1\n")
+  writeFileSync(htmlPath, "<html></html>")
+  writeFileSync(svgPath, "<svg></svg>")
+  writeFileSync(noExtPath, "#!/bin/sh\n")
+  writeFileSync(commandPath, "#!/bin/sh\n")
+  writeFileSync(scriptPath, "#!/bin/sh\n")
+  writeFileSync(winBatPath, "@echo off\n")
+
+  try {
+    const opened: string[] = []
+    const revealed: string[] = []
+    const okOpen = async (target: string) => {
+      opened.push(target)
+      return ""
+    }
+    const okReveal = (target: string) => {
+      revealed.push(target)
+    }
+
+    const fileUrl = pathToFileURL(docxPath).href
+    expect(await openLocalFilePath(fileUrl, null, okOpen, okReveal)).toEqual({ ok: true })
+    expect(await openLocalFilePath("C-CodeX v2/transcript.docx", dir, okOpen, okReveal)).toEqual({ ok: true })
+    expect(await openLocalFilePath(pngPath, null, okOpen, okReveal)).toEqual({ ok: true })
+    expect(await openLocalFilePath(tsPath, null, okOpen, okReveal)).toEqual({ ok: true })
+    expect(opened).toEqual([docxPath, docxPath, pngPath, tsPath])
+    expect(revealed).toEqual([])
+
+    expect(await openLocalFilePath(htmlPath, null, okOpen, okReveal)).toEqual({ ok: true, revealed: true })
+    expect(await openLocalFilePath(svgPath, null, okOpen, okReveal)).toEqual({ ok: true, revealed: true })
+    expect(await openLocalFilePath(noExtPath, null, okOpen, okReveal)).toEqual({ ok: true, revealed: true })
+    expect(await openLocalFilePath(commandPath, null, okOpen, okReveal)).toEqual({ ok: true, revealed: true })
+    expect(await openLocalFilePath(scriptPath, null, okOpen, okReveal)).toEqual({ ok: true, revealed: true })
+    expect(await openLocalFilePath(winBatPath, null, okOpen, okReveal)).toEqual({ ok: true, revealed: true })
+    expect(opened).toEqual([docxPath, docxPath, pngPath, tsPath])
+    expect(revealed).toEqual([htmlPath, svgPath, noExtPath, commandPath, scriptPath, winBatPath])
+
+    expect(await openLocalFilePath(pathToFileURL(missingPath).href, null, okOpen, okReveal)).toEqual({ ok: false, error: "missing" })
+    expect(await openLocalFilePath(spacedDir, null, okOpen, okReveal)).toEqual({ ok: false, error: "not-allowed" })
+    expect(await openLocalFilePath("\\\\server\\share\\a.docx", null, okOpen, okReveal)).toEqual({ ok: false, error: "not-allowed" })
+    expect(await openLocalFilePath("//server/share/a.docx", null, okOpen, okReveal)).toEqual({ ok: false, error: "not-allowed" })
+    expect(await openLocalFilePath("https://example.com/a.docx", null, okOpen, okReveal)).toEqual({ ok: false, error: "not-allowed" })
+    expect(await openLocalFilePath("file://evil.example/share/a.docx", null, okOpen, okReveal)).toEqual({ ok: false, error: "not-allowed" })
+    expect(opened).toEqual([docxPath, docxPath, pngPath, tsPath])
+    expect(revealed).toEqual([htmlPath, svgPath, noExtPath, commandPath, scriptPath, winBatPath])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("searchWorkspaceFiles finds matching workspace files and skips ignored directories", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ccodex-ws-search-")))
+  mkdirSync(join(dir, "src", "utils"), { recursive: true })
+  mkdirSync(join(dir, "node_modules", "pkg"), { recursive: true })
+  writeFileSync(join(dir, "src", "utils", "markdown.ts"), "")
+  writeFileSync(join(dir, "src", "index.ts"), "")
+  writeFileSync(join(dir, "node_modules", "pkg", "markdown.ts"), "")
+
+  try {
+    const results = await searchWorkspaceFiles(dir, "mark")
+    expect(results).toEqual([{ path: "src/utils/markdown.ts", name: "markdown.ts", dir: "src/utils" }])
+    expect(await searchWorkspaceFiles("relative/path", "mark")).toEqual([])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

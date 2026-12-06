@@ -37,6 +37,8 @@ export const ModelCatalogResponseSchema = createApiSuccessEnvelopeSchema(
 export type ModelCatalogResponse = z.input<typeof ModelCatalogResponseSchema>
 
 export interface ModelCatalogEntry {
+  id: number
+  capabilities: z.infer<typeof ModelCatalogCapabilitiesSchema>
   modelName: string
   providerKey: string
   protocol: string

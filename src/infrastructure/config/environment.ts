@@ -14,6 +14,8 @@ export interface EnvConfig {
   readonly MCP_REGISTRY_BASE_URL: string
   readonly MCP_REGISTRY_API_VERSION: string
   readonly UPDATE_FEED_URL: string
+  /** Absolute path of the local SQLite file; empty means ~/.ccodex/db/ccodex.db */
+  readonly CCODEX_DB_PATH: string
 }
 
 export class EnvConfigValidationError extends Error {
@@ -37,6 +39,7 @@ function resolveEnvSource(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     MCP_REGISTRY_BASE_URL: source.MCP_REGISTRY_BASE_URL || buildEnv.MCP_REGISTRY_BASE_URL,
     MCP_REGISTRY_API_VERSION: source.MCP_REGISTRY_API_VERSION || buildEnv.MCP_REGISTRY_API_VERSION,
     UPDATE_FEED_URL: source.UPDATE_FEED_URL || buildEnv.UPDATE_FEED_URL,
+    CCODEX_DB_PATH: source.CCODEX_DB_PATH || buildEnv.CCODEX_DB_PATH,
   }
 }
 
@@ -81,6 +84,7 @@ export function validate(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     () => validateUpdateFeedUrl(effectiveSource.UPDATE_FEED_URL),
     UPDATE_FEED_URL_DEFAULT,
   )
+  const dbPath = run("CCODEX_DB_PATH", () => validateDbPath(effectiveSource.CCODEX_DB_PATH), "")
   if (issues.length) throw new EnvConfigValidationError(issues)
 
   return Object.freeze({
@@ -91,7 +95,14 @@ export function validate(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     MCP_REGISTRY_BASE_URL: mcpRegistryBaseUrl,
     MCP_REGISTRY_API_VERSION: mcpRegistryApiVersion,
     UPDATE_FEED_URL: updateFeedUrl,
+    CCODEX_DB_PATH: dbPath,
   })
+}
+
+function validateDbPath(raw: string | undefined): string {
+  const value = raw?.trim() ?? ""
+  if (value && !/^(?:[a-zA-Z]:[\\/]|[\\/])/.test(value)) throw new Error("must be an absolute path")
+  return value
 }
 
 function validateAppEnv(raw: string | undefined): AppEnvironment {

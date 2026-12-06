@@ -18,6 +18,7 @@ export default defineConfig(({ command, mode }) => {
     MCP_REGISTRY_BASE_URL: pick("MCP_REGISTRY_BASE_URL"),
     MCP_REGISTRY_API_VERSION: pick("MCP_REGISTRY_API_VERSION"),
     UPDATE_FEED_URL: pick("UPDATE_FEED_URL"),
+    CCODEX_DB_PATH: pick("CCODEX_DB_PATH"),
   }
 
   if (command === "build") {

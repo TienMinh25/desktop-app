@@ -1,5 +1,8 @@
-import { Fragment, useState, type ReactNode } from "react"
+import { Fragment, memo, useState, type ReactNode } from "react"
+import { toast } from "../../../stores/app/toast.store"
+import { usePromptSettingsStore } from "../../../stores/workspace/prompt-settings.store"
 import {
+  isLocalFileLink,
   isSafeMarkdownUrl,
   parseMarkdownBlocks,
   type MarkdownListNode,
@@ -78,6 +81,44 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             {renderInline(linkMatch[1]!, `${key}-a`)}
           </a>,
         )
+      } else if (linkMatch && isLocalFileLink(linkMatch[2]!)) {
+        const targetPath = linkMatch[2]!.trim()
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            className={styles.fileLinkBtn}
+            title={targetPath}
+            onClick={() => {
+              const workspacePath = usePromptSettingsStore.getState().selectedFolder?.path ?? null
+              void window.desktop
+                ?.openLocalFile?.(targetPath, workspacePath)
+                .then((result) => {
+                  if (!result?.ok) {
+                    toast.error(
+                      result?.error === "missing"
+                        ? `File not found: ${targetPath}`
+                        : `Cannot open file: ${targetPath}`,
+                    )
+                  }
+                })
+                .catch(() => {
+                  toast.error(`Cannot open file: ${targetPath}`)
+                })
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M4 2.5h5l3 3v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
+                stroke="currentColor"
+                strokeWidth="1.35"
+                strokeLinejoin="round"
+              />
+              <path d="M9 2.5v3h3" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+            </svg>
+            <span>{renderInline(linkMatch[1]!, `${key}-f`)}</span>
+          </button>,
+        )
       } else {
         nodes.push(token)
       }
@@ -155,7 +196,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 }
 
 /** Zero-dependency, XSS-safe Markdown renderer for assistant responses. */
-export function MarkdownRenderer({ content }: MarkdownRendererProps) {
+export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: MarkdownRendererProps) {
   const blocks = parseMarkdownBlocks(content)
 
   return (
@@ -237,4 +278,4 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
       })}
     </div>
   )
-}
+})

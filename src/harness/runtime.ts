@@ -18,9 +18,8 @@ export interface HarnessRuntimeOptions {
   turns: TurnStore
   tools: ToolRegistry
   permissions: PermissionManager
-  createChatModel(modelName: string): ChatModel
+  createChatModel(config: { modelId: number; reasoningEffort?: string }): ChatModel
   createExecutionEnvironment(workspacePath: string): ExecutionEnvironment
-  supportsMediaInput?(modelName: string): Promise<boolean>
   ensureMcpToolsRegistered?(workspacePath: string): Promise<void>
   askUser?(question: UserQuestion): Promise<string>
   cancelQuestionsForSession?(sessionId: string): void
@@ -155,6 +154,7 @@ export class HarnessRuntime {
         clientRequestId: command.requestId,
         prompt: command.prompt,
         workspacePath,
+        images: command.images,
       })
       if (!begun.created) return
       turn = begun.turn
@@ -178,7 +178,6 @@ export class HarnessRuntime {
         sessionId: command.sessionId,
         environment: activeEnvironment,
         todoScope,
-        mediaInput: (await this.options.supportsMediaInput?.(command.model)) ?? false,
         updateTodos: (items) => {
           const todos = this.todoStates.upsert(todoScope.id, command.sessionId, items)
           emit({ type: HARNESS_EVENT_TYPES.TODO_UPDATED, requestId: command.requestId, sessionId: command.sessionId, scopeId: todoScope.id, scopeType: todoScope.type, todos })
@@ -194,13 +193,13 @@ export class HarnessRuntime {
         projectId: begun.projectId,
         model: command.model,
         prompt: command.prompt,
+        promptImages: command.images,
         history: begun.history,
         tools: this.options.tools.definitions(toolContext),
         workspacePath,
         environment: activeEnvironment,
         loadBlob: (sha256) => this.options.turns.loadBlob(sha256),
         readFileBase64: (filePath, maxBytes) => readMediaFileBase64(activeEnvironment, filePath, maxBytes),
-        mediaInput: toolContext.mediaInput,
         platform: this.options.platform,
         now: this.options.now?.(),
       })
@@ -246,7 +245,7 @@ export class HarnessRuntime {
         this.options.turns.appendSteps(activeTurn, storedItems, blobs)
       }
 
-      model = this.options.createChatModel(command.model)
+      model = this.options.createChatModel({ modelId: command.modelId, reasoningEffort: command.reasoningEffort })
       const result = await this.agentLoop.run(model, {
         buildRequest: (steps, options) => assembleRequest(snapshot, steps, options),
         persistBatch,

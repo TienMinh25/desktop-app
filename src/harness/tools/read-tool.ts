@@ -96,9 +96,6 @@ export const readTool: HarnessTool = {
       );
       return renderTextPage(page, offset, columnOffset);
     }
-    if (context.mediaInput === false) {
-      return `The current model does not support reading ${media.label} files.`;
-    }
     if (paginationRequested)
       throw new Error("offset, columnOffset, and limit can only be used with UTF-8 text files");
 

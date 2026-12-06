@@ -3,7 +3,9 @@ import { DEBUG_LOG_CONFIG } from "../../../constants"
 import {
   getAppEnvironment,
   isDebugLogViewerEnabled,
+  useChatStore,
   useDebugLogStore,
+  useProjectStore,
   type DebugLogEntry,
 } from "../../../stores"
 import {
@@ -507,8 +509,14 @@ export function DebugLogViewer() {
   const envLabel = getAppEnvironment().toUpperCase()
   const logs = useDebugLogStore((state) => state.entries)
   const isCapturing = useDebugLogStore((state) => state.isCapturing)
+  const activeSessionId = useProjectStore((state) => state.activeSessionId)
+  // Same condition as the PromptBar dock: the button would cover the dock's Allow/Next buttons
+  const hasActiveDock = useChatStore((state) => {
+    const turn = activeSessionId ? state.turns[String(activeSessionId)] : undefined
+    return Boolean(turn?.requestId && (turn.permission || turn.question))
+  })
 
-  if (!enabled) return null
+  if (!enabled || hasActiveDock) return null
 
   const errorCount = logs.filter((entry) => entry.level === "error").length
 

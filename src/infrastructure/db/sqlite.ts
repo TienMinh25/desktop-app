@@ -1,16 +1,28 @@
 import Database from "better-sqlite3"
-import { mkdirSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, renameSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { MIGRATIONS } from "./migrations"
 
 export type Db = Database.Database
 
-// One DB per machine (one employee per machine by company policy), next to the other files in ~/.ccodex
-export function openDb(ccodexDirectory: string): Db {
-  mkdirSync(ccodexDirectory, { recursive: true })
-  const db = new Database(join(ccodexDirectory, "ccodex.db"))
+// One DB per machine (one employee per machine by company policy), in ~/.ccodex/db unless CCODEX_DB_PATH says otherwise
+export function openDb(dbPath: string): Db {
+  mkdirSync(dirname(dbPath), { recursive: true })
+  const db = new Database(dbPath)
   configureConnection(db)
   return db
+}
+
+// Older builds kept the DB files directly in ~/.ccodex. Moves them once, the main file last,
+// so a crash midway leaves the old DB in place and the next start finishes the move.
+export function moveLegacyDbFiles(fromDirectory: string, toDirectory: string, fileName = "ccodex.db"): void {
+  if (!existsSync(join(fromDirectory, fileName)) || existsSync(join(toDirectory, fileName))) return
+  mkdirSync(toDirectory, { recursive: true })
+  for (const name of ["backups", `${fileName}-wal`, `${fileName}-shm`, fileName]) {
+    const from = join(fromDirectory, name)
+    const to = join(toDirectory, name)
+    if (existsSync(from) && !existsSync(to)) renameSync(from, to)
+  }
 }
 
 export interface ConnectionOptions {

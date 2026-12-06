@@ -124,6 +124,14 @@ export function isSafeMarkdownUrl(raw: string): boolean {
   }
 }
 
+export function isLocalFileLink(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed || /^(\s*#|javascript:|data:|vbscript:)/i.test(trimmed)) return false
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return true
+  if (/^file:\/\//i.test(trimmed)) return true
+  return !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed)
+}
+
 /** Parses Markdown text into typed block nodes (0-dependency, streaming-safe). */
 export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n")

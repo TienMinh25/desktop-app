@@ -3,6 +3,7 @@ import type { ModelCatalogEntry } from "../../src/contracts/model-catalog"
 import { createModelCatalogLoader } from "../../src/desktop/main/model-catalog-loader"
 
 const MODEL_A: ModelCatalogEntry = {
+  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
   modelName: "claude-sonnet",
   providerKey: "anthropic-main",
   protocol: "anthropic",
@@ -11,6 +12,7 @@ const MODEL_A: ModelCatalogEntry = {
 }
 
 const MODEL_B: ModelCatalogEntry = {
+  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
   modelName: "gpt-5",
   providerKey: "openai-main",
   protocol: "openai-compatible",
