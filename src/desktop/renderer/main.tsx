@@ -2,6 +2,7 @@ import { StrictMode, useEffect } from "react"
 import { createRoot } from "react-dom/client"
 import { HARNESS_COMMAND_TYPES, HARNESS_EVENT_TYPES } from "../../contracts/message-types"
 import styles from "./App.module.scss"
+import { AlertCircleIcon, CheckCircleIcon, InfoCircleIcon } from "./assets/icons"
 import { TitleBar } from "./components/layout/TitleBar/TitleBar"
 import { ConfirmModal } from "./components/ui/ConfirmModal/ConfirmModal"
 import {
@@ -9,7 +10,7 @@ import {
   DebugLogWindowPage,
 } from "./components/ui/DebugLogViewer/DebugLogViewer"
 import { buildLocalStoreSnapshots } from "./utils/debug-log"
-import { APP_CONFIG, DEBUG_LOG_CONFIG } from "./constants"
+import { APP_CONFIG, DEBUG_LOG_CONFIG, DESKTOP_MESSAGES } from "./constants"
 import { LoginPage } from "./pages/LoginPage/LoginPage"
 import { NoProjectPage } from "./pages/NoProjectPage/NoProjectPage"
 import { WorkspacePage } from "./pages/WorkspacePage/WorkspacePage"
@@ -20,6 +21,7 @@ import {
   useCustomizeStore,
   useDebugLogStore,
   useProjectStore,
+  usePromptSettingsStore,
   useThemeStore,
   useToastStore,
 } from "./stores"
@@ -32,6 +34,7 @@ function SignedInApp() {
   const removedProjects = useProjectStore((state) => state.removedProjects)
   const { reset: resetChat } = useChatStore((state) => state.actions)
   const { reset: resetCustomize } = useCustomizeStore((state) => state.actions)
+  const { reset: resetPromptSettings } = usePromptSettingsStore((state) => state.actions)
   const isLoaded = useProjectStore((state) => state.isLoaded)
   const loadError = useProjectStore((state) => state.loadError)
   const assignedProjects = useProjectStore((state) => state.assignedProjects)
@@ -43,8 +46,9 @@ function SignedInApp() {
       resetProjects()
       resetChat()
       resetCustomize()
+      resetPromptSettings()
     }
-  }, [initProjects, resetProjects, resetChat, resetCustomize])
+  }, [initProjects, resetProjects, resetChat, resetCustomize, resetPromptSettings])
 
   return (
     <>
@@ -52,8 +56,8 @@ function SignedInApp() {
       {/* Here, not in WorkspacePage, so it also shows when the last project is gone */}
       {removedProjects.length > 0 && (
         <ConfirmModal
-          title="Removed from project"
-          message={`You've been removed from ${removedProjects.map((project) => project.name).join(", ")}. Please contact your Project Manager (PM) for further assistance.`}
+          title={DESKTOP_MESSAGES.PROJECTS.REMOVED_TITLE}
+          message={DESKTOP_MESSAGES.PROJECTS.REMOVED_BODY(removedProjects.map((project) => project.name).join(", "))}
           confirmLabel="OK"
           cancelLabel={null}
           onConfirm={dismissRemovedProjects}
@@ -64,12 +68,33 @@ function SignedInApp() {
   )
 }
 
+function getAuthOverlayMessage(params: {
+  isSigningOut: boolean
+  isSubmittingConsent: boolean
+  isAuthLoading: boolean
+  isAuthenticated: boolean
+  isConsentLoading: boolean
+  needsTermsAcceptance: boolean
+  isProjectsLoaded: boolean
+}): string | null {
+  if (params.isSigningOut) return "Signing out…"
+  if (params.isAuthLoading) return "Checking sign-in status…"
+  if (params.isAuthenticated) {
+    if (params.isSubmittingConsent || params.isConsentLoading) return "Preparing workspace…"
+    if (!params.needsTermsAcceptance && !params.isProjectsLoaded) return "Preparing workspace…"
+  }
+  return null
+}
+
 function AppContent() {
   const authState = useAuthStore((state) => state.authState)
   const isAuthLoading = useAuthStore((state) => state.isAuthLoading)
   const consentStatus = useAuthStore((state) => state.consentStatus)
   const isConsentLoading = useAuthStore((state) => state.isConsentLoading)
   const isSignOutConfirmOpen = useAuthStore((state) => state.isSignOutConfirmOpen)
+  const isSigningOut = useAuthStore((state) => state.isSigningOut)
+  const isSubmittingConsent = useAuthStore((state) => state.isSubmittingConsent)
+  const isProjectsLoaded = useProjectStore((state) => state.isLoaded)
   const { initAuth, confirmSignOut, closeSignOutConfirm } = useAuthStore((state) => state.actions)
 
   const theme = useThemeStore((state) => state.theme)
@@ -99,7 +124,7 @@ function AppContent() {
 
   useEffect(() => {
     const unsubscribe = window.desktop.subscribeHarnessEvents((event) => {
-      if (event.type === HARNESS_EVENT_TYPES.PONG) toast.success("Harness connected")
+      if (event.type === HARNESS_EVENT_TYPES.PONG) toast.success(DESKTOP_MESSAGES.CHAT.HARNESS_CONNECTED)
     })
     window.desktop.sendHarnessCommand({
       type: HARNESS_COMMAND_TYPES.PING,
@@ -112,23 +137,42 @@ function AppContent() {
   const needsTermsAcceptance = Boolean(
     authState?.authenticated && consentStatus && !consentStatus.can_continue,
   )
+  const overlayMessage = getAuthOverlayMessage({
+    isSigningOut,
+    isSubmittingConsent,
+    isAuthLoading,
+    isAuthenticated: Boolean(authState?.authenticated),
+    isConsentLoading,
+    needsTermsAcceptance,
+    isProjectsLoaded,
+  })
 
   return (
     <div className={styles.appWindow}>
       <TitleBar title={APP_CONFIG.APP_TITLE} />
       <div className={styles.viewStage}>
-        {isCheckingAuthOrConsent ? (
-          <div className={styles.authLoading} role="status">Checking sign-in status…</div>
-        ) : !authState?.authenticated || needsTermsAcceptance ? (
+        {!authState?.authenticated || needsTermsAcceptance ? (
           <LoginPage showTermsModal={needsTermsAcceptance} />
-        ) : (
-          <SignedInApp />
+        ) : isCheckingAuthOrConsent ? null : (
+          <SignedInApp key={authState.username ?? "signed-in"} />
         )}
+
+        <div
+          className={`${styles.authOverlay} ${overlayMessage ? styles.authOverlayVisible : styles.authOverlayHidden}`}
+          role="status"
+          aria-live="polite"
+          aria-hidden={!overlayMessage}
+        >
+          <div className={styles.authOverlayCard}>
+            <span className={styles.authOverlaySpinner} aria-hidden="true" />
+            <span className={styles.authOverlayText}>{overlayMessage ?? "Signing in…"}</span>
+          </div>
+        </div>
 
         {isSignOutConfirmOpen && (
           <ConfirmModal
-            title="Sign out"
-            message="Are you sure you want to sign out of C-CodeX Desktop?"
+            title={DESKTOP_MESSAGES.AUTH.SIGN_OUT_TITLE}
+            message={DESKTOP_MESSAGES.AUTH.SIGN_OUT_CONFIRM}
             confirmLabel="Sign out"
             cancelLabel="Cancel"
             variant="danger"
@@ -155,20 +199,11 @@ function AppContent() {
           >
             <span className={styles.toastIcon} aria-hidden="true">
               {activeToast.type === "error" ? (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
-                  <path d="M12 8v5m0 3.5h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                </svg>
+                <AlertCircleIcon size={16} />
               ) : activeToast.type === "success" ? (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
-                  <path d="m8.5 12.5 2.5 2.5 4.5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <CheckCircleIcon size={16} />
               ) : (
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
-                  <path d="M12 11v5m0-8h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                </svg>
+                <InfoCircleIcon size={16} />
               )}
             </span>
             <span className={styles.toastMessage}>{activeToast.message}</span>

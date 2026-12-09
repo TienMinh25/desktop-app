@@ -52,14 +52,25 @@ export function adaptRequestToWire(request: ResponsesRequest, config: ChatClient
   }
 
   const wireInput: WireInputItem[] = []
+  // The backend takes function_call_output.output as a string only, so media a tool returned
+  // (read_file on an image or PDF) is sent in a user message after the run of tool outputs.
+  // After the run, not between: Anthropic merges it into the tool_result message, and tool_result blocks must come first.
+  let toolMedia: WireUserContentPart[] = []
+  const flushToolMedia = () => {
+    if (toolMedia.length === 0) return
+    wireInput.push({ type: "message", role: "user", content: toolMedia })
+    toolMedia = []
+  }
   for (const item of request.input) {
     const messageItem = asMessageItem(item)
+    // System messages move to instructions, so they do not end a run of tool outputs.
+    if (messageItem?.role === "system") {
+      const text = extractMessageText(messageItem.content)
+      if (text.length > 0) instructionBlocks.push(text)
+      continue
+    }
+    if (item.type !== "function_call_output") flushToolMedia()
     if (messageItem) {
-      if (messageItem.role === "system") {
-        const text = extractMessageText(messageItem.content)
-        if (text.length > 0) instructionBlocks.push(text)
-        continue
-      }
       if (messageItem.role === "user") {
         wireInput.push({
           type: "message",
@@ -102,11 +113,9 @@ export function adaptRequestToWire(request: ResponsesRequest, config: ChatClient
       if (typeof item.call_id !== "string") {
         throw new Error("Invalid function_call_output input item")
       }
-      wireInput.push({
-        type: "function_call_output",
-        call_id: item.call_id,
-        output: adaptFunctionCallOutput(item.output),
-      })
+      const { text, media } = adaptFunctionCallOutput(item.output)
+      wireInput.push({ type: "function_call_output", call_id: item.call_id, output: text })
+      if (media.length > 0) toolMedia.push({ type: "input_text", text: `Attachments from tool call ${item.call_id}:` }, ...media)
       continue
     }
 
@@ -123,6 +132,7 @@ export function adaptRequestToWire(request: ResponsesRequest, config: ChatClient
 
     throw new Error(`Unsupported input item type: ${String((item as Record<string, unknown>).type)}`)
   }
+  flushToolMedia()
 
   const wireRequest: WireChatRequest = {
     project_id: request.project_id,
@@ -147,6 +157,7 @@ export function adaptRequestToWire(request: ResponsesRequest, config: ChatClient
   return wireRequest
 }
 
+// Drops `strict`: the backend rejects unknown fields (DisallowUnknownFields).
 function adaptTool(tool: ChatToolDefinition): WireFunctionTool {
   const adapted: WireFunctionTool = {
     type: "function",
@@ -203,21 +214,22 @@ function extractMessageText(content: unknown): string {
   return chunks.join("")
 }
 
-function adaptFunctionCallOutput(output: unknown): string {
-  if (typeof output === "string") return output
-  if (!Array.isArray(output)) return ""
+function adaptFunctionCallOutput(output: unknown): { text: string; media: WireUserContentPart[] } {
+  if (typeof output === "string") return { text: output, media: [] }
+  if (!Array.isArray(output)) return { text: "", media: [] }
   const chunks: string[] = []
+  const media: WireUserContentPart[] = []
   for (const part of output) {
     if (!isRecord(part)) continue
     if (typeof part.text === "string") {
       chunks.push(part.text)
-    } else if (part.type === "input_file" && typeof part.filename === "string") {
-      chunks.push(`[file: ${part.filename}]`)
-    } else if (part.type === "input_image") {
-      chunks.push("[image]")
+    } else if (part.type === "input_file" || part.type === "input_image") {
+      const adapted = adaptUserContentPart(part)
+      media.push(adapted)
+      chunks.push(adapted.type === "input_file" ? `[file ${adapted.filename} attached in the next user message]` : "[image attached in the next user message]")
     }
   }
-  return chunks.join("\n")
+  return { text: chunks.join("\n"), media }
 }
 
 function asMessageItem(item: ResponseInputItem): { role: string; content: unknown } | null {
@@ -238,7 +250,7 @@ export function enforceRequestMediaLimits(input: WireInputItem[]): void {
         validateInputFilename(part.filename)
         const { decodedBytes } = parseBase64DataUrl(part.file_data, "input_file.file_data")
         if (decodedBytes >= RESPONSES_LIMITS.inputFileBytes) {
-          throw new Error("Each input_file must be smaller than 40 MB")
+          throw new Error("File is too large")
         }
         inputFileBytes += decodedBytes
       } else if (part.type === "input_image") {
@@ -252,10 +264,10 @@ export function enforceRequestMediaLimits(input: WireInputItem[]): void {
   }
 
   if (inputFileBytes >= RESPONSES_LIMITS.inputFilesPerRequestBytes) {
-    throw new Error("The combined input_file content in this Responses request must be smaller than 40 MB")
+    throw new Error("File is too large")
   }
   if (inputImagePayloadBytes >= RESPONSES_LIMITS.inputImagesPerRequestBytes) {
-    throw new Error("The combined serialized input_image payload in this Responses request must be smaller than 400 MB")
+    throw new Error("File is too large")
   }
 }
 

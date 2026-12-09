@@ -122,11 +122,8 @@ export class LspSettingsStore {
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("Saved app settings must be a JSON object")
       return parsed as Record<string, unknown>
     } catch (error) {
-      if (isMissingFile(error)) {
-        const defaults = { lsp: DEFAULT_SETTINGS }
-        await this.writeSettingsFile(defaults)
-        return defaults
-      }
+      // No file yet means defaults; only save() writes, so concurrent first reads never race on rename
+      if (isMissingFile(error)) return { lsp: DEFAULT_SETTINGS }
       throw error
     }
   }

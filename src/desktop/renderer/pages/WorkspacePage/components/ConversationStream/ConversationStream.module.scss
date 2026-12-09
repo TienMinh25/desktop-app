@@ -4,9 +4,6 @@
   overflow-y: auto;
   overflow-anchor: none;
   padding: 24px 32px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
 
   &::-webkit-scrollbar {
     width: 6px;
@@ -19,6 +16,12 @@
       background: #cbd5e1;
     }
   }
+}
+
+.chatScrollContent {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
 .msgUserRow {
@@ -88,7 +91,8 @@
 
 .userAttachedImageButton,
 .mediaImageButton {
-  display: block;
+  display: inline-flex;
+  width: fit-content;
   max-width: 100%;
   padding: 0;
   border: 0;
@@ -98,7 +102,7 @@
 
   &:focus-visible {
     outline: 2px solid $accent-primary;
-    outline-offset: 3px;
+    outline-offset: 2px;
   }
 }
 
@@ -112,6 +116,37 @@
   line-height: 1.5;
   color: var(--user-bubble-text);
   user-select: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubbleFileToken {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--accent-primary);
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  :global([data-theme="dark"]) & {
+    color: var(--accent-light);
+  }
+}
+
+.bubbleFileIcon {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: $text-muted;
+  cursor: pointer;
 }
 
 .msgAiRow {
@@ -266,6 +301,180 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.toolCardHeaderStatic {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  color: $text-primary;
+}
+
+.toolCallName {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: $text-primary;
+}
+
+.toolCallDetail {
+  color: $text-muted;
+  font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.activityTimeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin-left: 5px;
+  padding-left: 16px;
+  border-left: 1px solid $border-color;
+  box-sizing: border-box;
+}
+
+.timelineStep {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.timelineDot {
+  position: absolute;
+  left: -21px;
+  top: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: $text-muted;
+  border: 2px solid var(--bg-app);
+}
+
+.timelineDotDone {
+  background: #3fb950;
+}
+
+.timelineDotPending {
+  background: #f59e0b;
+  animation: pulseTimelineDot 1.2s ease-in-out infinite;
+}
+
+.timelineDotError {
+  background: #ef4444;
+}
+
+.timelineDotMuted {
+  background: $text-muted;
+}
+
+.timelineCard {
+  border: 1px solid $border-color;
+  border-radius: 8px;
+  background: $bg-surface;
+  padding: 8px 12px;
+  width: 100%;
+  max-width: 720px;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.timelineHeader {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.timelineMetaRow {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid $border-subtle;
+  min-width: 0;
+}
+
+.timelineMetaText {
+  font-family: $font-mono;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: $text-secondary;
+  min-width: 0;
+  flex: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.timelineMetaError {
+  .timelineMetaText {
+    color: #f87171;
+
+    :global([data-theme="light"]) & {
+      color: #dc2626;
+    }
+  }
+}
+
+@keyframes pulseTimelineDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.aiResponseActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -4px;
+}
+
+.copyResponseBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: $text-muted;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+
+  &:hover {
+    background: var(--item-hover-bg);
+    border-color: $border-color;
+    color: $text-primary;
+  }
+
+  &.copied {
+    color: $success;
+    border-color: rgba(16, 185, 129, 0.35);
+    background: var(--success-bg);
+  }
 }
 
 .permissionCard {
@@ -577,9 +786,10 @@
 
 .mediaImage {
   display: block;
-  max-width: min(100%, 480px);
-  max-height: 360px;
+  width: auto;
   height: auto;
+  max-width: min(100%, 260px);
+  max-height: 190px;
   border-radius: $radius-md;
   border: 1px solid $border-color;
 }

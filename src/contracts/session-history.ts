@@ -4,6 +4,8 @@ export interface SessionHistoryToolCall {
   callId: string
   name: string
   status: "done" | "error" | "pending"
+  detail?: string
+  output?: string
 }
 
 export interface SessionHistoryMedia {

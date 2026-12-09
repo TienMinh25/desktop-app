@@ -30,13 +30,13 @@ function callItem(name: string, argumentsValue: unknown, callId = "call-1") {
 }
 
 function callEvent(name: string, argumentsValue: unknown, callId = "call-1"): ChatStreamEvent {
-  return { type: "response.output-items", finishReason: "tool_calls", items: [callItem(name, argumentsValue, callId)] }
+  return { type: "response.completed", finish_reason: "tool_calls", output: [callItem(name, argumentsValue, callId)] }
 }
 
 function messageEvent(text: string): ChatStreamEvent {
   return {
-    type: "response.output-items", finishReason: "stop",
-    items: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
+    type: "response.completed", finish_reason: "stop",
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
   }
 }
 
@@ -59,7 +59,7 @@ it("streams final assistant text and returns finalBatch without persisting it", 
   const deltas: string[] = []
   const persisted: ResponseInputItem[][] = []
   const result = await loop.run(
-    modelFor([[{ type: "text.delta", text: "hello" }, { type: "response.output-items", finishReason: "stop", items: [assistantMessage] }, { type: "stream.finished" }]]),
+    modelFor([[{ type: "response.output_text.delta", delta: "hello" }, { type: "response.completed", finish_reason: "stop", output: [assistantMessage] }]]),
     {
       buildRequest: requestBuilder(registry),
       persistBatch: async (items) => { persisted.push([...items]) },
@@ -74,17 +74,17 @@ it("streams final assistant text and returns finalBatch without persisting it", 
   expect(persisted).toEqual([])
 })
 
-it("rejects a stream that finishes without response.output-items", async () => {
+it("rejects a stream that finishes without response.completed", async () => {
   const registry = new ToolRegistry()
   const loop = new AgentLoop(registry)
-  const model = modelFor([[{ type: "text.delta", text: "partial" }, { type: "stream.finished" }]])
+  const model = modelFor([[{ type: "response.output_text.delta", delta: "partial" }]])
 
   await expect(loop.run(model, {
     buildRequest: requestBuilder(registry),
     persistBatch: async () => {},
     context,
     onTextDelta() {},
-  })).rejects.toThrow("response.output-items")
+  })).rejects.toThrow("response.completed")
 })
 
 it("persists the call batch before running any tool and persists each output right after", async () => {
@@ -101,8 +101,8 @@ it("persists the call batch before running any tool and persists each output rig
   registry.register(tool)
   const loop = new AgentLoop(registry)
   const model = modelFor([
-    [{ type: "response.output-items", finishReason: "tool_calls", items: [callItem("echo", { label: "a" }, "c1"), callItem("echo", { label: "b" }, "c2")] }, { type: "stream.finished" }],
-    [{ type: "text.delta", text: "done" }, messageEvent("done"), { type: "stream.finished" }],
+    [{ type: "response.completed", finish_reason: "tool_calls", output: [callItem("echo", { label: "a" }, "c1"), callItem("echo", { label: "b" }, "c2")] }],
+    [{ type: "response.output_text.delta", delta: "done" }, messageEvent("done")],
   ])
 
   const result = await loop.run(model, {
@@ -137,8 +137,8 @@ it("turns tool permission failures into model-visible tool errors", async () => 
   const persisted: ResponseInputItem[][] = []
   const loop = new AgentLoop(registry)
   const model = modelFor([
-    [callEvent("write", {}), { type: "stream.finished" }],
-    [{ type: "text.delta", text: "denied" }, messageEvent("denied"), { type: "stream.finished" }],
+    [callEvent("write", {})],
+    [{ type: "response.output_text.delta", delta: "denied" }, messageEvent("denied")],
   ])
   const deniedContext = { ...context, requirePermission: async () => { throw new Error("user denied") } }
 
@@ -162,8 +162,8 @@ it("caps tool rounds at MAX_MODEL_ROUNDS with a tool-less final round", async ()
   const seenRequests: ResponsesRequest[] = []
   const finalFlags: boolean[] = []
   const turns: ChatStreamEvent[][] = [
-    ...Array.from({ length: MAX_MODEL_ROUNDS - 1 }, (_, index) => [callEvent("echo", {}, `c-${index + 1}`), { type: "stream.finished" as const }]),
-    [{ type: "text.delta", text: "final answer" }, messageEvent("final answer"), { type: "stream.finished" }],
+    ...Array.from({ length: MAX_MODEL_ROUNDS - 1 }, (_, index) => [callEvent("echo", {}, `c-${index + 1}`)]),
+    [{ type: "response.output_text.delta", delta: "final answer" }, messageEvent("final answer")],
   ]
   const loop = new AgentLoop(registry)
 
@@ -196,7 +196,7 @@ it("rejects a batch with more than MAX_TOOL_CALLS_PER_BATCH calls before persist
   const tooManyCalls = Array.from({ length: 17 }, (_, index) => callItem("echo", {}, `c-${index + 1}`))
   const loop = new AgentLoop(registry)
 
-  await expect(loop.run(modelFor([[{ type: "response.output-items", finishReason: "tool_calls", items: tooManyCalls }, { type: "stream.finished" }]]), {
+  await expect(loop.run(modelFor([[{ type: "response.completed", finish_reason: "tool_calls", output: tooManyCalls }]]), {
     buildRequest: requestBuilder(registry),
     persistBatch: async () => { persistCalls += 1 },
     context,
@@ -218,8 +218,7 @@ it("rejects duplicate call_id in one batch before persisting or running", async 
   const loop = new AgentLoop(registry)
 
   await expect(loop.run(modelFor([[
-    { type: "response.output-items", finishReason: "tool_calls", items: [callItem("echo", {}, "dup"), callItem("echo", {}, "dup")] },
-    { type: "stream.finished" },
+    { type: "response.completed", finish_reason: "tool_calls", output: [callItem("echo", {}, "dup"), callItem("echo", {}, "dup")] },
   ]]), {
     buildRequest: requestBuilder(registry),
     persistBatch: async () => { persistCalls += 1 },
@@ -241,7 +240,7 @@ it("rejects an unknown or unadvertised tool before persisting or running", async
   let persistCalls = 0
   const loop = new AgentLoop(registry)
 
-  await expect(loop.run(modelFor([[callEvent("nonexistent", {}, "c1"), { type: "stream.finished" }]]), {
+  await expect(loop.run(modelFor([[callEvent("nonexistent", {}, "c1")]]), {
     buildRequest: requestBuilder(registry),
     persistBatch: async () => { persistCalls += 1 },
     context,
@@ -263,7 +262,7 @@ it("propagates persist failures without catching them as tool errors", async () 
   let persistCount = 0
   const toolFailed: string[] = []
 
-  await expect(loop.run(modelFor([[callEvent("echo", {}, "c1"), { type: "stream.finished" }]]), {
+  await expect(loop.run(modelFor([[callEvent("echo", {}, "c1")]]), {
     buildRequest: requestBuilder(registry),
     persistBatch: async () => {
       persistCount += 1
@@ -293,8 +292,8 @@ it("keeps original tool media output in memory for subsequent rounds", async () 
 
   await loop.run(
     modelFor([
-      [callEvent("read", { path: "pic.png" }, "c1"), { type: "stream.finished" }],
-      [messageEvent("saw image"), { type: "stream.finished" }],
+      [callEvent("read", { path: "pic.png" }, "c1")],
+      [messageEvent("saw image")],
     ], seenRequests),
     {
       buildRequest: requestBuilder(registry),
@@ -353,7 +352,7 @@ it("rejects local-only item types from the model before persisting", async () =>
     const registry = new ToolRegistry()
     const persisted: ResponseInputItem[][] = []
     await expect(new AgentLoop(registry).run(
-      modelFor([[{ type: "response.output-items", finishReason: "stop", items: [item] } as never, { type: "stream.finished" }]]),
+      modelFor([[{ type: "response.completed", finish_reason: "stop", output: [item] } as never]]),
       { buildRequest: requestBuilder(registry), persistBatch: async (items) => { persisted.push([...items]) }, context, onTextDelta() {} },
     )).rejects.toThrow("local-only item type")
     expect(persisted).toEqual([])
@@ -364,8 +363,8 @@ it("rejects local-only item types from the model before persisting", async () =>
 it("rejects finish reasons inconsistent with function calls before persisting", async () => {
   const registry = new ToolRegistry()
   for (const event of [
-    { type: "response.output-items", finishReason: "stop", items: [callItem("echo", {})] },
-    { type: "response.output-items", finishReason: "tool_calls", items: [] },
+    { type: "response.completed", finish_reason: "stop", output: [callItem("echo", {})] },
+    { type: "response.completed", finish_reason: "tool_calls", output: [] },
   ] as ChatStreamEvent[]) {
     let persisted = false
     await expect(new AgentLoop(registry).run(modelFor([[event]]), {

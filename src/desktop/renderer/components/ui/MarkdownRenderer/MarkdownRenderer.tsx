@@ -1,22 +1,154 @@
-import { Fragment, memo, useState, type ReactNode } from "react"
-import { toast } from "../../../stores/app/toast.store"
-import { usePromptSettingsStore } from "../../../stores/workspace/prompt-settings.store"
+import { Fragment, memo, useEffect, useState, type ReactNode } from "react"
 import {
   isLocalFileLink,
   isSafeMarkdownUrl,
   parseMarkdownBlocks,
   type MarkdownListNode,
 } from "../../../utils/markdown"
+import { openLocalFileWithToast } from "../../../utils/open-local-file"
+import { FileIcon } from "../../../assets/icons"
+import type { LightboxImage } from "../ImageLightbox/ImageLightbox"
+import { Tooltip } from "../Tooltip/Tooltip"
 import styles from "./MarkdownRenderer.module.scss"
 
 interface MarkdownRendererProps {
   content: string
+  fallbackDirs?: readonly string[]
+  onOpenImage?: (image: LightboxImage) => void
+}
+
+const IMAGE_FILE_EXT_REGEX = /\.(?:png|jpe?g|gif|webp|bmp|svg|ico)$/i
+
+function isImagePath(targetPath: string): boolean {
+  const clean = targetPath.trim().replace(/[?#].*$/, "")
+  return IMAGE_FILE_EXT_REGEX.test(clean)
+}
+
+function getShortFileName(targetPath: string): string {
+  const clean = targetPath.trim().replace(/[\\/]+$/, "")
+  return clean.split(/[\\/]/).filter(Boolean).pop() ?? targetPath.trim()
+}
+
+function resolveDisplayFullPath(targetPath: string, fallbackDirs?: readonly string[]): string {
+  const trimmed = targetPath.trim()
+  if (/^(?:[a-zA-Z]:[\\/]|\/|\\\\)/.test(trimmed)) return trimmed
+  const baseDir = fallbackDirs?.find(Boolean)?.trim()
+  if (!baseDir) return trimmed
+  const sep = baseDir.includes("\\") ? "\\" : "/"
+  const cleanBase = baseDir.replace(/[\\/]+$/, "")
+  const cleanRel = trimmed.replace(/^\.[\\/]/, "").replace(/[\\/]+/g, sep)
+  return `${cleanBase}${sep}${cleanRel}`
 }
 
 const INLINE_TOKEN_REGEX =
   /(`[^`]+`|\*\*[\s\S]+?\*\*|__[\s\S]+?__|~~[\s\S]+?~~|\*[^*\n]+\*|_[^_\n]+_|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;!?])/
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
+const PROBABLE_FILE_PATH_REGEX =
+  /^(?:[a-zA-Z]:[\\/]|(?:\.\.?[\\/])|(?:[\w.@~-]+[\\/])+)?[\w .@~-]+\.[a-zA-Z0-9]{1,8}(?:#L\d+(?:-L?\d+)?)?(?::\d+(?:-\d+)?)?$/
+
+function extractProbableFilePath(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.includes("\n") || /[=(){};|&<>]/.test(trimmed)) return null
+  if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed)) return null
+  if (!PROBABLE_FILE_PATH_REGEX.test(trimmed)) return null
+  return trimmed.replace(/:\d+(?:-\d+)?$/, "")
+}
+
+function FileLinkButton({
+  targetPath,
+  label,
+  fallbackDirs,
+}: {
+  targetPath: string
+  label: ReactNode
+  fallbackDirs?: readonly string[]
+}) {
+  const fullPath = resolveDisplayFullPath(targetPath, fallbackDirs)
+  return (
+    <Tooltip content={fullPath}>
+      <button
+        type="button"
+        className={styles.fileLinkBtn}
+        onClick={() => openLocalFileWithToast(fullPath, undefined, fallbackDirs)}
+      >
+        <FileIcon size={12} />
+        <span>{label}</span>
+      </button>
+    </Tooltip>
+  )
+}
+
+function LocalMarkdownImage({
+  targetPath,
+  alt,
+  fallbackDirs,
+  onOpenImage,
+}: {
+  targetPath: string
+  alt: string
+  fallbackDirs?: readonly string[]
+  onOpenImage?: (image: LightboxImage) => void
+}) {
+  const [dataUrl, setDataUrl] = useState<string | null>(null)
+  const fullPath = resolveDisplayFullPath(targetPath, fallbackDirs)
+  const dirsKey = fallbackDirs?.join("|") ?? ""
+
+  useEffect(() => {
+    let active = true
+    const reader = window.desktop?.readImageFile
+    if (!reader) return
+
+    const tryRead = async () => {
+      const dirs: Array<string | null> = dirsKey ? dirsKey.split("|") : [null]
+      for (const dir of dirs) {
+        try {
+          const loaded = await reader(targetPath, dir)
+          if (loaded?.dataUrl) {
+            if (active) setDataUrl(loaded.dataUrl)
+            return
+          }
+        } catch {
+          // Try next fallback directory
+        }
+      }
+    }
+
+    void tryRead()
+    return () => {
+      active = false
+    }
+  }, [targetPath, dirsKey])
+
+  if (!dataUrl) {
+    return (
+      <FileLinkButton
+        targetPath={targetPath}
+        label={alt || targetPath}
+        fallbackDirs={fallbackDirs}
+      />
+    )
+  }
+
+  return (
+    <Tooltip content={fullPath}>
+      <button
+        type="button"
+        className={styles.inlineImageButton}
+        aria-label={`Open ${alt || targetPath} image preview`}
+        onClick={() => onOpenImage?.({ src: dataUrl, name: alt || targetPath })}
+      >
+        <img className={styles.inlineImage} src={dataUrl} alt={alt || targetPath} loading="lazy" />
+      </button>
+    </Tooltip>
+  )
+}
+
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  fallbackDirs?: readonly string[],
+  onOpenImage?: (image: LightboxImage) => void,
+): ReactNode[] {
   const nodes: ReactNode[] = []
   let rest = text
   let idx = 0
@@ -36,32 +168,83 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
     const key = `${keyPrefix}-${idx++}`
 
     if (token.startsWith("`") && token.endsWith("`")) {
-      nodes.push(
-        <code key={key} className={styles.inlineCode}>
-          {token.slice(1, -1)}
-        </code>,
-      )
+      const codeText = token.slice(1, -1)
+      const probablePath = extractProbableFilePath(codeText)
+      if (probablePath && isImagePath(probablePath)) {
+        nodes.push(
+          <LocalMarkdownImage
+            key={key}
+            targetPath={probablePath}
+            alt={codeText}
+            fallbackDirs={fallbackDirs}
+            onOpenImage={onOpenImage}
+          />,
+        )
+      } else if (probablePath) {
+        nodes.push(
+          <FileLinkButton
+            key={key}
+            targetPath={probablePath}
+            label={getShortFileName(codeText)}
+            fallbackDirs={fallbackDirs}
+          />,
+        )
+      } else {
+        nodes.push(
+          <code key={key} className={styles.inlineCode}>
+            {codeText}
+          </code>,
+        )
+      }
     } else if (
       (token.startsWith("**") && token.endsWith("**")) ||
       (token.startsWith("__") && token.endsWith("__"))
     ) {
-      nodes.push(<strong key={key}>{renderInline(token.slice(2, -2), `${key}-b`)}</strong>)
+      nodes.push(
+        <strong key={key}>
+          {renderInline(token.slice(2, -2), `${key}-b`, fallbackDirs, onOpenImage)}
+        </strong>,
+      )
     } else if (token.startsWith("~~") && token.endsWith("~~")) {
-      nodes.push(<del key={key}>{renderInline(token.slice(2, -2), `${key}-s`)}</del>)
+      nodes.push(
+        <del key={key}>
+          {renderInline(token.slice(2, -2), `${key}-s`, fallbackDirs, onOpenImage)}
+        </del>,
+      )
     } else if (
       (token.startsWith("*") && token.endsWith("*")) ||
       (token.startsWith("_") && token.endsWith("_"))
     ) {
-      nodes.push(<em key={key}>{renderInline(token.slice(1, -1), `${key}-i`)}</em>)
+      nodes.push(
+        <em key={key}>
+          {renderInline(token.slice(1, -1), `${key}-i`, fallbackDirs, onOpenImage)}
+        </em>,
+      )
     } else if (token.startsWith("![")) {
       const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token)
-      if (imgMatch && isSafeMarkdownUrl(imgMatch[2]!)) {
+      const imgUrl = imgMatch?.[2]?.trim()
+      const imgAlt = imgMatch?.[1] ?? ""
+      if (imgUrl && isSafeMarkdownUrl(imgUrl)) {
         nodes.push(
-          <img
+          <Tooltip key={key} content={imgUrl}>
+            <button
+              type="button"
+              className={styles.inlineImageButton}
+              aria-label={`Open ${imgAlt || "image"} preview`}
+              onClick={() => onOpenImage?.({ src: imgUrl, name: imgAlt || "image" })}
+            >
+              <img className={styles.inlineImage} src={imgUrl} alt={imgAlt} />
+            </button>
+          </Tooltip>,
+        )
+      } else if (imgUrl && isLocalFileLink(imgUrl)) {
+        nodes.push(
+          <LocalMarkdownImage
             key={key}
-            className={styles.inlineImage}
-            src={imgMatch[2]!}
-            alt={imgMatch[1] ?? ""}
+            targetPath={imgUrl}
+            alt={imgAlt}
+            fallbackDirs={fallbackDirs}
+            onOpenImage={onOpenImage}
           />,
         )
       } else {
@@ -78,47 +261,31 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             target="_blank"
             rel="noreferrer"
           >
-            {renderInline(linkMatch[1]!, `${key}-a`)}
+            {renderInline(linkMatch[1]!, `${key}-a`, fallbackDirs, onOpenImage)}
           </a>,
         )
       } else if (linkMatch && isLocalFileLink(linkMatch[2]!)) {
         const targetPath = linkMatch[2]!.trim()
-        nodes.push(
-          <button
-            key={key}
-            type="button"
-            className={styles.fileLinkBtn}
-            title={targetPath}
-            onClick={() => {
-              const workspacePath = usePromptSettingsStore.getState().selectedFolder?.path ?? null
-              void window.desktop
-                ?.openLocalFile?.(targetPath, workspacePath)
-                .then((result) => {
-                  if (!result?.ok) {
-                    toast.error(
-                      result?.error === "missing"
-                        ? `File not found: ${targetPath}`
-                        : `Cannot open file: ${targetPath}`,
-                    )
-                  }
-                })
-                .catch(() => {
-                  toast.error(`Cannot open file: ${targetPath}`)
-                })
-            }}
-          >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M4 2.5h5l3 3v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
-                stroke="currentColor"
-                strokeWidth="1.35"
-                strokeLinejoin="round"
-              />
-              <path d="M9 2.5v3h3" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
-            </svg>
-            <span>{renderInline(linkMatch[1]!, `${key}-f`)}</span>
-          </button>,
-        )
+        if (isImagePath(targetPath)) {
+          nodes.push(
+            <LocalMarkdownImage
+              key={key}
+              targetPath={targetPath}
+              alt={linkMatch[1]!}
+              fallbackDirs={fallbackDirs}
+              onOpenImage={onOpenImage}
+            />,
+          )
+        } else {
+          nodes.push(
+            <FileLinkButton
+              key={key}
+              targetPath={targetPath}
+              label={renderInline(linkMatch[1]!, `${key}-f`, fallbackDirs, onOpenImage)}
+              fallbackDirs={fallbackDirs}
+            />,
+          )
+        }
       } else {
         nodes.push(token)
       }
@@ -138,7 +305,12 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return nodes
 }
 
-function renderList(node: MarkdownListNode, keyPrefix: string): ReactNode {
+function renderList(
+  node: MarkdownListNode,
+  keyPrefix: string,
+  fallbackDirs?: readonly string[],
+  onOpenImage?: (image: LightboxImage) => void,
+): ReactNode {
   const ListTag = node.type === "ol" ? "ol" : "ul"
   const hasTasks = node.items.some((item) => item.checked !== undefined)
 
@@ -161,8 +333,8 @@ function renderList(node: MarkdownListNode, keyPrefix: string): ReactNode {
                 aria-label={item.checked ? "Completed task" : "Pending task"}
               />
             )}
-            <span>{renderInline(item.text, itemKey)}</span>
-            {item.children && renderList(item.children, `${itemKey}-nested`)}
+            <span>{renderInline(item.text, itemKey, fallbackDirs, onOpenImage)}</span>
+            {item.children && renderList(item.children, `${itemKey}-nested`, fallbackDirs, onOpenImage)}
           </li>
         )
       })}
@@ -196,7 +368,11 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 }
 
 /** Zero-dependency, XSS-safe Markdown renderer for assistant responses. */
-export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: MarkdownRendererProps) {
+export const MarkdownRenderer = memo(function MarkdownRenderer({
+  content,
+  fallbackDirs,
+  onOpenImage,
+}: MarkdownRendererProps) {
   const blocks = parseMarkdownBlocks(content)
 
   return (
@@ -208,7 +384,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: Mark
             const Tag = `h${block.level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
             return (
               <Tag key={key} className={styles.heading}>
-                {renderInline(block.text, key)}
+                {renderInline(block.text, key, fallbackDirs, onOpenImage)}
               </Tag>
             )
           }
@@ -218,14 +394,14 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: Mark
             return <hr key={key} className={styles.hr} />
           case "ul":
           case "ol":
-            return renderList(block, key)
+            return renderList(block, key, fallbackDirs, onOpenImage)
           case "blockquote":
             return (
               <blockquote key={key} className={styles.blockquote}>
                 {block.lines.map((line, lineIdx) => (
                   <Fragment key={`${key}-q-${lineIdx}`}>
                     {lineIdx > 0 && <br />}
-                    {renderInline(line, `${key}-q-${lineIdx}`)}
+                    {renderInline(line, `${key}-q-${lineIdx}`, fallbackDirs, onOpenImage)}
                   </Fragment>
                 ))}
               </blockquote>
@@ -241,7 +417,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: Mark
                           key={`${key}-th-${hIdx}`}
                           style={{ textAlign: block.alignments[hIdx] ?? "left" }}
                         >
-                          {renderInline(header, `${key}-th-${hIdx}`)}
+                          {renderInline(header, `${key}-th-${hIdx}`, fallbackDirs, onOpenImage)}
                         </th>
                       ))}
                     </tr>
@@ -254,7 +430,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: Mark
                             key={`${key}-td-${rIdx}-${cIdx}`}
                             style={{ textAlign: block.alignments[cIdx] ?? "left" }}
                           >
-                            {renderInline(cell, `${key}-td-${rIdx}-${cIdx}`)}
+                            {renderInline(cell, `${key}-td-${rIdx}-${cIdx}`, fallbackDirs, onOpenImage)}
                           </td>
                         ))}
                       </tr>
@@ -269,7 +445,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: Mark
                 {block.lines.map((line, lineIdx) => (
                   <Fragment key={`${key}-p-${lineIdx}`}>
                     {lineIdx > 0 && <br />}
-                    {renderInline(line, `${key}-p-${lineIdx}`)}
+                    {renderInline(line, `${key}-p-${lineIdx}`, fallbackDirs, onOpenImage)}
                   </Fragment>
                 ))}
               </p>

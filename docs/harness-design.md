@@ -8,7 +8,7 @@ Tài liệu này mô tả implementation hiện tại, phân biệt phần đã 
 - Renderer chỉ dùng API giới hạn do preload cung cấp.
 - Một Electron utility process riêng xử lý yêu cầu model, agent loop, tool registry, permission và lịch sử phiên trong bộ nhớ.
 - Backend auth/chat hiện dùng `BACKEND_HOST`; `BackendHttpClient` gửi chat `POST /api/v1/chat/responses` cùng Bearer access token do Electron main quản lý, đồng thời cung cấp JSON methods cho API backend. `McpRegistryClient` dùng `PublicHttpClient` để gọi registry công khai không token.
-- App-owned environment được validate bằng Zod trong `src/infrastructure/config/environment.ts`: hàm `validate()` gọi validator riêng từng field, main và harness gọi một lần ở composition root rồi inject config đã kiểm tra vào service. `MCP_SERVERS` và `HARNESS_PERMISSION_RULES` vẫn là harness runtime env riêng, đọc ở harness entrypoint và không nằm trong `EnvConfig`/`.env.example`. `PATH`, `HOME` cùng các biến host khác được đọc để truyền đúng môi trường cho child process.
+- App-owned environment được validate bằng Zod trong `src/infrastructure/config/environment.ts`: hàm `validate()` gọi validator riêng từng field, main và harness gọi một lần ở composition root rồi inject config đã kiểm tra vào service. `MCP_SERVERS` là harness runtime env riêng, đọc ở harness entrypoint và không nằm trong `EnvConfig`/`.env.example`. `PATH`, `HOME` cùng các biến host khác được đọc để truyền đúng môi trường cho child process.
 - Việc lưu hội thoại nằm sau một interface. Hiện dữ liệu chỉ ở trong bộ nhớ; SQLite chờ schema do chủ dự án cung cấp.
 
 ## Luồng process và message
@@ -24,7 +24,7 @@ Electron main
   │ UtilityProcess.postMessage / UtilityProcess message event
   ▼
 Harness utility process
-  ├─ SqliteTurnStore (ccodex.db, opened from CCODEX_DB_PATH)
+  ├─ SqliteTurnStore (~/.ccodex/<ldap>/db/ccodex.db, path passed by main as --db)
   ├─ HarnessRuntime → AgentLoop → ToolRegistry → PermissionManager
   │                                      └→ tool executor → ExecutionEnvironment
   └─ BackendHttpClient ── HTTP/SSE + Authorization: Bearer <access_token> ──► BACKEND_HOST/api/v1/chat/responses
@@ -108,19 +108,10 @@ Quyết định cho phép của người dùng chỉ áp dụng một lần và 
 | `webfetch` | Hỏi | Chỉ HTTP(S), timeout 30 giây, tải tối đa 5 MiB và gửi tối đa 50 KiB nội dung về model; có thông báo khi bị cắt. |
 | `todowrite` | Cho phép | Giữ checklist trong bộ nhớ harness, không ghi ra đĩa. |
 | `lsp` | Hỏi | Dùng language server bật trong Customize qua stdio. Hỗ trợ definition, references, hover và diagnostics. |
-| `skill` | Hỏi | Chỉ liệt kê/tải `~/.ccodex/skills/<tên>/SKILL.md`. Khi tải, nội dung được thêm vào tool result/model context sau khi người dùng duyệt. App tạo `~/.ccodex` lúc khởi động; tool tạo `skills/` khi được dùng. |
+| `skill` | Hỏi | Chỉ liệt kê/tải `~/.ccodex/<ldap>/skills/<tên>/SKILL.md`. Khi tải, nội dung được thêm vào tool result/model context sau khi người dùng duyệt. App tạo `~/.ccodex` lúc khởi động; tool tạo `skills/` khi được dùng. |
 | `mcp_*` | Hỏi | Tool được khám phá từ MCP server stdio local đã cấu hình; mỗi lần gọi đều cần duyệt. |
 
-Có thể truyền rule qua `HARNESS_PERMISSION_RULES` dưới dạng JSON array có thứ tự gồm `{ "tool": "*" | "read" | "shell" | ..., "pattern": "glob-like resource pattern", "decision": "allow" | "ask" | "deny" }`. Ví dụ:
-
-```json
-[
-  { "tool": "shell", "pattern": "git status*", "decision": "allow" },
-  { "tool": "edit", "pattern": "**/*.env*", "decision": "deny" }
-]
-```
-
-Rule khớp sau cùng sẽ được áp dụng. Giá trị mặc định nằm trong `PermissionManager`; JSON sai sẽ chặn chat thay vì âm thầm nới quyền. UI hiện có hai lựa chọn Allow once và Deny; không lưu các quyền cấp rộng.
+`PermissionManager` áp dụng policy mặc định theo tool và approval mode đang chọn. Không có cấu hình rule tùy chỉnh. UI hiện có hai lựa chọn Allow once và Deny; không lưu các quyền cấp rộng.
 
 Đây là bước duyệt ở tầng ứng dụng, không phải ranh giới bảo mật cứng. Utility process hiện có cùng quyền OS với desktop app. Cụ thể, shell command đã được duyệt có thể đọc hoặc sửa mọi thứ mà tài khoản người dùng truy cập được. Muốn cô lập thực sự cần một execution backend riêng, chẳng hạn platform sandbox; nên thiết kế phần này trước khi cho phép shell chạy không cần giám sát.
 
@@ -132,7 +123,7 @@ OpenCode v2 biểu diễn permission bằng các rule `{ action, resource, effec
 
 Cấu hình MCP của OpenCode hỗ trợ server local qua stdio và server remote qua Streamable HTTP, kèm OAuth, environment/header, timeout và thiết lập protocol. MCP có thể cung cấp tool, prompt, resource và instruction; mỗi server có identity và kết nối qua MCP protocol. Harness này hiện chỉ có client stdio local, nhưng giao phần protocol cho TypeScript SDK chính thức. [Hướng dẫn MCP server của OpenCode](https://dev.opencode.ai/v2/docs/mcp-servers/)
 
-OpenCode có thể tìm skill dưới dạng các gói instruction: ban đầu agent thấy catalog ID/name/description, sau đó gọi `skill` để tải nội dung Markdown và đường dẫn supporting file của skill được chọn. OpenCode tìm trong thư mục project/global và thư mục tương thích; việc dùng skill được kiểm soát theo skill ID. Harness này chỉ đọc skill toàn cục trong `~/.ccodex/skills/<tên>/SKILL.md`; chưa có metadata riêng, supporting file hoặc tài nguyên đi kèm. [Hướng dẫn skill của OpenCode](https://dev.opencode.ai/v2/docs/skills/)
+OpenCode có thể tìm skill dưới dạng các gói instruction: ban đầu agent thấy catalog ID/name/description, sau đó gọi `skill` để tải nội dung Markdown và đường dẫn supporting file của skill được chọn. OpenCode tìm trong thư mục project/global và thư mục tương thích; việc dùng skill được kiểm soát theo skill ID. Harness này chỉ đọc skill toàn cục trong `~/.ccodex/<ldap>/skills/<tên>/SKILL.md`; chưa có metadata riêng, supporting file hoặc tài nguyên đi kèm. [Hướng dẫn skill của OpenCode](https://dev.opencode.ai/v2/docs/skills/)
 
 `question` của OpenCode là một tương tác riêng: nó tạm dừng turn, hiển thị ô nhập tự do cùng lựa chọn gợi ý, rồi tiếp tục sau khi có câu trả lời. Project này dùng cùng cách tách khái niệm: `question` có request/reply IPC có kiểu riêng và UI nằm trong chat; thao tác với OS vẫn dùng permission card. [Hướng dẫn tool và question](https://dev.opencode.ai/v2/docs/tools)
 
@@ -150,7 +141,7 @@ Ba khái niệm này khác nhau ở thứ model nhận được:
 |---|---|---|---|
 | Built-in tool | Tên function, mô tả và schema đối số trong mỗi request gửi model | `ToolRegistry` kiểm tra JSON, yêu cầu permission, chạy adapter rồi trả về một tool message | `read`, `shell`, `grep`, `question` |
 | MCP tool | Cùng function schema như built-in tool, nhưng gắn namespace của MCP server đã cấu hình | MCP SDK chính thức gửi tool call tới server qua stdio local; ứng dụng hỏi permission mỗi lần gọi | Các mục `MCP_SERVERS` được khám phá ở prompt đầu tiên rồi đăng ký thành `mcp_<server>_<tool>` |
-| Skill | Không nạp function thực thi từ skill; model dùng function `skill` để tìm hoặc tải instruction | Skill tool trả Markdown về dưới dạng tool result; nội dung trở thành model context và có thể hướng dẫn model chọn tool tiếp theo | `~/.ccodex/skills/<tên>/SKILL.md` toàn cục của app |
+| Skill | Không nạp function thực thi từ skill; model dùng function `skill` để tìm hoặc tải instruction | Skill tool trả Markdown về dưới dạng tool result; nội dung trở thành model context và có thể hướng dẫn model chọn tool tiếp theo | `~/.ccodex/<ldap>/skills/<tên>/SKILL.md` toàn cục của app |
 
 Tóm lại, tool thực hiện hành động; MCP là protocol và nguồn cung cấp thêm tool có thể gọi; skill đưa instruction để định hướng cách model dùng tool. MCP không bỏ qua registry hay luồng duyệt. Skill không phải code thực thi được sandbox; nó là text không đáng tin cậy được thêm vào hội thoại sau khi người dùng duyệt. Skill adapter chỉ trả nội dung `SKILL.md`, không tải các tài nguyên được liên kết.
 
@@ -166,7 +157,7 @@ Cấu hình language server nằm ở **Customize → Language Servers**. App d�
 
 Manager dùng framing LSP qua stdio và cache process theo command/args/cwd/env. Client gửi `initialize`/`didOpen`/`didChange` và tool hỗ trợ definition, references, hover, diagnostics. File đầu vào tối đa 1 MB; request LSP timeout sau 30 giây, diagnostics chờ tối đa 1,5 giây và phân biệt timeout với danh sách rỗng. Diagnostics có version cũ hơn tài liệu đang mở bị bỏ qua nếu server gửi version. Client đã chết hoặc request quá hạn được bỏ khỏi cache để lần gọi sau khởi động process khác; đây không phải retry/backoff tự động trong cùng request. Kết quả JSON giới hạn 30.000 byte và có cờ `truncated` nếu vượt. Hiện chưa có document close, workspace edit, completion, symbols, rename hoặc code actions.
 
-Skill là instruction bundle được nạp vào context, không phải executable tool. App tạo thư mục toàn cục `~/.ccodex` khi khởi động; tool skill tạo `~/.ccodex/skills` khi được dùng và chỉ tìm `~/.ccodex/skills/<tên>/SKILL.md`, không dò `.codex`, `.claude`, `.agents` hoặc thư mục skill trong project. Thư mục dữ liệu khác, chẳng hạn DB, do module sở hữu dữ liệu đó khởi tạo khi cần. Chỉ thư mục skill trực tiếp và file `SKILL.md` thường được chấp nhận; symlink bị bỏ qua/từ chối. Trước khi liệt kê hoặc nạp skill, tool sẽ hỏi người dùng.
+Skill là instruction bundle được nạp vào context, không phải executable tool. App tạo thư mục toàn cục `~/.ccodex` khi khởi động; tool skill tạo `~/.ccodex/<ldap>/skills` khi được dùng và chỉ tìm `~/.ccodex/<ldap>/skills/<tên>/SKILL.md`, không dò `.codex`, `.claude`, `.agents` hoặc thư mục skill trong project. Thư mục dữ liệu khác, chẳng hạn DB, do module sở hữu dữ liệu đó khởi tạo khi cần. Chỉ thư mục skill trực tiếp và file `SKILL.md` thường được chấp nhận; symlink bị bỏ qua/từ chối. Trước khi liệt kê hoặc nạp skill, tool sẽ hỏi người dùng.
 
 `glob` và `grep` dùng binary `@vscode/ripgrep` mà không thông qua shell. Mặc định tìm dưới workspace; `path` chọn search root tương đối hoặc tuyệt đối. Thư mục ngoài workspace hoặc nhạy cảm được kiểm tra permission trước khi liệt kê; kết quả được ghi kèm search root khi `path` được truyền. `grep` preflight tập file nhạy cảm trước khi tìm nội dung và giới hạn output. `read` cũng hỗ trợ absolute path ngoài workspace theo permission policy.
 
@@ -238,7 +229,7 @@ Hiện chưa triển khai electron-builder config, signing, CI release workflow,
 
 `TurnStore` lưu mỗi turn thành một dòng user và một dòng assistant trong SQLite: `beginTurn` ghi hai dòng (assistant ở trạng thái `running`), `appendSteps` ghi lô tool call trước khi chạy tool và ghi từng output ngay sau đó, `finishTurn` ghi lô cuối và trạng thái `completed` hoặc `failed`. Khi harness khởi động, `recoverInterrupted` chuyển turn còn `running` thành `interrupted`. Adapter `SqliteTurnStore` dùng cho app, `InMemoryTurnStore` dùng cho test; API agent/tool không phụ thuộc vào bảng SQL.
 
-`PermissionManager` và bước parse permission rule nằm trong `src/harness/permissions/`. Thư mục `agent` mô tả việc điều phối model/tool; `permissions` mô tả policy cấp quyền và chờ quyết định của người dùng. `PermissionRequirement` là ý định permission của tool trước khi runtime gắn request/session ID; `PermissionRequest` là yêu cầu đã có đầy đủ định danh gửi qua luồng duyệt UI.
+`PermissionManager` nằm trong `src/harness/permissions/`. Thư mục `agent` mô tả việc điều phối model/tool; `permissions` mô tả policy mặc định và chờ quyết định của người dùng. `PermissionRequirement` là ý định permission của tool trước khi runtime gắn request/session ID; `PermissionRequest` là yêu cầu đã có đầy đủ định danh gửi qua luồng duyệt UI.
 
 ## Lộ trình đọc: lần theo một prompt từ đầu đến cuối
 
@@ -273,13 +264,13 @@ Tài liệu tham khảo: [course outline](https://github.com/decodingai-magazine
 ## Giới hạn implementation hiện tại
 
 - Chưa có SQLite persistence hoặc schema database.
-- Nếu chưa chọn workspace, thư mục home của user là execution root hiệu lực (`/Users/<user>` trên macOS và thư mục profile user trên Windows). Phạm vi file này khá rộng; thao tác ghi và shell vẫn tuân theo approval mode và permission rule đã cấu hình.
+- Nếu chưa chọn workspace, thư mục home của user là execution root hiệu lực (`/Users/<user>` trên macOS và thư mục profile user trên Windows). Phạm vi file này khá rộng; thao tác ghi và shell vẫn tuân theo approval mode và policy mặc định.
 - Chưa có command hủy prompt hoặc khôi phục bền vững các yêu cầu permission đang chờ.
 - Model client timeout sau 30 giây nếu chưa nhận response headers, hoặc 120 giây nếu stream không có chunk mới; không đặt deadline tổng cho lượt sinh. UI/runtime chưa cung cấp khả năng hủy prompt.
 - Filesystem tool resolve và cấp quyền cho path trước khi chờ người dùng duyệt, rồi mới thực hiện thao tác. `readTextFile` mở file một lần, xác thực identity của descriptor với canonical path hiện tại và kiểm tra lại ranh giới workspace ban đầu trước khi đọc từ handle đó; vẫn hỗ trợ đọc ngoài workspace sau khi được duyệt rõ ràng. Thao tác thay đổi (`write`, `edit`, ghi/xóa patch) còn rủi ro time-of-check/time-of-use ở parent path và chưa phải OS sandbox nguyên tử. Toàn bộ filesystem boundary vẫn là policy tầng ứng dụng, không phải OS isolation.
 - MCP dùng TypeScript SDK chính thức qua stdio local với legacy 2025 protocol negotiation; app chưa cấu hình remote transport/OAuth.
 - LSP phụ thuộc executable language server bên ngoài, được dò và bật trong Customize theo phần mở rộng file; app không cài server. Chưa có completion hoặc restart/backoff.
-- Skill discovery dùng duy nhất `~/.ccodex/skills`; app tạo `~/.ccodex` lúc khởi động, tool skill tạo thư mục con `skills` khi cần. Skill chỉ gồm `SKILL.md`, chưa tải các supporting files được skill tham chiếu.
+- Skill discovery dùng duy nhất `~/.ccodex/<ldap>/skills`; app tạo `~/.ccodex` lúc khởi động, tool skill tạo thư mục con `skills` khi cần. Skill chỉ gồm `SKILL.md`, chưa tải các supporting files được skill tham chiếu.
 - `LocalExecutionEnvironment` dùng host shell. Approval không tương đương OS sandbox; không yêu cầu hoặc cài Docker.
 - Lịch sử session/sidebar trong renderer vẫn tách với harness storage; cần command snapshot/list session để mở lại hội thoại đang nằm trong memory.
 - Permission UI và endpoint công ty chưa được thử cùng model thật có gọi tool.

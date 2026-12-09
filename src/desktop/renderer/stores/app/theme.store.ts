@@ -25,7 +25,7 @@ function applyThemeAttribute(theme: Theme): void {
 export const useThemeStore = createPersistedAppStore<ThemeState, Pick<ThemeState, "theme">>(
   "ThemeStore",
   (set) => ({
-    theme: "dark",
+    theme: "light",
 
     actions: {
       setTheme: (theme) => {
@@ -49,7 +49,7 @@ export const useThemeStore = createPersistedAppStore<ThemeState, Pick<ThemeState
     name: STORAGE_KEYS.THEME,
     partialize: (state) => ({ theme: state.theme }),
     onRehydrateStorage: () => (state) => {
-      applyThemeAttribute(state?.theme ?? "dark")
+      applyThemeAttribute(state?.theme ?? "light")
     },
   },
 )

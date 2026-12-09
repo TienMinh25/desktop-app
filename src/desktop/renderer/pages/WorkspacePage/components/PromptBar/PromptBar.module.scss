@@ -34,26 +34,96 @@
 
   &:focus-within {
     border-color: rgba(0, 86, 210, 0.6);
-    box-shadow: 0 0 0 2px rgba(0, 86, 210, 0.2);
+    box-shadow: var(--prompt-card-shadow), 0 0 0 2px rgba(0, 86, 210, 0.2);
+  }
+
+  &.promptCardDragOver {
+    border-color: var(--accent-primary);
+    box-shadow: var(--prompt-card-shadow), 0 0 0 2px rgba(10, 132, 255, 0.28);
   }
 }
 
-.promptTextarea {
+.promptEditor {
   width: 100%;
+  min-height: 40px;
+  max-height: clamp(96px, 28vh, 220px);
+  overflow-y: auto;
   background: transparent;
   border: none;
   outline: none;
   font-size: 13.5px;
   color: $text-primary;
-  resize: none;
-  min-height: 40px;
-  max-height: clamp(96px, 28vh, 220px);
   font-family: inherit;
-  line-height: 1.4;
-  overflow-y: hidden;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  @include custom-scrollbar;
 
-  &::placeholder {
+  &[data-empty="true"]::before {
+    content: attr(data-placeholder);
     color: $text-muted;
+    pointer-events: none;
+  }
+}
+
+.inlineFileToken {
+  display: inline;
+  margin: 0 2px;
+  color: var(--accent-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  user-select: text;
+  cursor: pointer;
+
+  &:hover .inlineFileName {
+    text-decoration: underline;
+  }
+
+  :global([data-theme="dark"]) & {
+    color: var(--accent-light);
+  }
+}
+
+.inlineFileIcon {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: $text-muted;
+  user-select: none;
+  pointer-events: none;
+}
+
+.inlineFileName {
+  display: inline;
+}
+
+.inlineFileRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: $text-muted;
+  font-size: 13px;
+  line-height: 1;
+  vertical-align: -1px;
+  cursor: pointer;
+  user-select: none;
+
+  &::after {
+    content: "×";
+  }
+
+  &:hover {
+    color: $text-primary;
+    background: var(--item-hover-bg);
   }
 }
 
@@ -83,42 +153,6 @@
   &:hover {
     background: var(--item-hover-bg);
     color: $text-primary;
-  }
-}
-
-.attachDropdown {
-  position: absolute;
-  bottom: 36px;
-  left: 0;
-  width: 160px;
-  background: $bg-elevated;
-  border: 1px solid $border-color;
-  border-radius: 9px;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.6);
-  padding: 5px;
-  z-index: 50;
-
-  :global([data-theme="light"]) & {
-    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
-  }
-}
-
-.attachOption {
-  width: 100%;
-  padding: 7px 9px;
-  font-size: 12px;
-  color: $text-primary;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-
-  &:hover {
-    background: var(--item-hover-bg);
   }
 }
 
@@ -368,37 +402,6 @@
   line-height: 1.2;
 }
 
-.dockStopButton {
-  height: 26px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid $border-color;
-  border-radius: 999px;
-  background: transparent;
-  color: $text-secondary;
-  font-size: 11px;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--item-hover-bg);
-    color: $text-primary;
-  }
-
-  &:focus-visible {
-    outline: 2px solid $accent-primary;
-    outline-offset: 2px;
-  }
-}
-
-.dockStopIcon {
-  width: 7px;
-  height: 7px;
-  border-radius: 1px;
-  background: currentColor;
-}
-
 .permissionDockPrompt {
   font-size: 13px;
   font-weight: 400;
@@ -449,17 +452,21 @@
 }
 
 .permissionDenyBtn {
+  padding: 0 6px 0 12px;
+  gap: 7px;
   border: 1px solid $border-color;
-  background: transparent;
-  color: $text-secondary;
+  background: $bg-primary;
+  color: $text-primary;
 
   &:hover {
     background: $bg-elevated;
-    color: $text-primary;
+    border-color: $text-muted;
   }
 }
 
 .permissionAllowBtn {
+  padding: 0 6px 0 12px;
+  gap: 7px;
   border: 1px solid $text-primary;
   background: $text-primary;
   color: $bg-primary;
@@ -482,13 +489,30 @@
 }
 
 .permissionKbd {
-  background: $bg-elevated;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
   color: $text-secondary;
+
+  :global([data-theme="light"]) & {
+    background: #e5e7eb;
+    color: #374151;
+  }
 }
 
 .permissionKbdPrimary {
-  background: $bg-primary;
-  color: $text-primary;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+
+  :global([data-theme="dark"]) & {
+    background: rgba(15, 23, 42, 0.14);
+    color: #0f172a;
+  }
 }
 
 /* Attached Message Queue Section inside .promptCard */
@@ -498,20 +522,25 @@
   background: var(--bg-secondary);
   border-bottom: 1px solid $border-color;
   border-radius: 15px 15px 0 0;
+  overflow: hidden;
 }
 
 .messageQueueList {
   display: flex;
   flex-direction: column;
-  max-height: 108px;
+  gap: 2px;
+  max-height: 112px;
   overflow-y: auto;
   padding-right: 4px;
+  @include custom-scrollbar;
 }
 
 .messageQueueItem {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 34px;
+  flex-shrink: 0;
   padding: 6px 2px;
   border-top: 1px solid $border-subtle;
   font-size: 12.5px;
@@ -1066,16 +1095,6 @@
   color: $text-muted;
 }
 
-.modelRetryButton {
-  font-size: 11px;
-  color: #38bdf8;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
 .promptBottomBar {
   display: flex;
   align-items: center;
@@ -1248,6 +1267,22 @@
   }
 }
 
+.mentionEntryLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+
+  svg {
+    color: $text-secondary;
+    flex-shrink: 0;
+  }
+
+  .mentionFolderIcon {
+    color: #eab308;
+  }
+}
+
 .mentionFileName {
   font-weight: 500;
   color: $text-primary;
@@ -1268,11 +1303,39 @@
   color: $text-muted;
 }
 
+.popoverSectionTitle {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: $text-muted;
+}
+
+.popoverSectionDivider {
+  height: 1px;
+  background: $border-subtle;
+  margin: 4px 6px;
+}
+
+.popoverAddLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: $text-primary;
+
+  svg {
+    color: $text-secondary;
+    flex-shrink: 0;
+  }
+}
+
 /* Pasted Image Thumbnails inside .promptCard */
 .imagePreviewStrip {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid $border-subtle;
 }
 
 .imagePreviewItem {
@@ -1284,6 +1347,16 @@
   overflow: hidden;
   background: $bg-secondary;
   flex-shrink: 0;
+}
+
+.imagePreviewThumbButton {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  display: block;
 }
 
 .imagePreviewThumb {

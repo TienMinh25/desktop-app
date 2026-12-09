@@ -197,6 +197,29 @@ h6.heading {
   }
 }
 
+.inlineImageButton {
+  display: inline-flex;
+  padding: 0;
+  margin: 4px 0;
+  border: 1px solid $border-color;
+  border-radius: 10px;
+  background: transparent;
+  overflow: hidden;
+  cursor: zoom-in;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+
+  &:hover {
+    border-color: var(--accent-primary);
+  }
+}
+
+.inlineImage {
+  display: block;
+  max-width: min(260px, 100%);
+  max-height: 190px;
+  object-fit: contain;
+}
+
 .tableWrap {
   width: 100%;
   overflow-x: auto;

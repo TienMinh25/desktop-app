@@ -1,58 +1,121 @@
 .modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
   width: 100vw;
   max-width: none;
   height: 100vh;
   max-height: none;
   margin: 0;
   border: 0;
-  place-items: center;
-  padding: $spacing-lg;
-  background: rgba(0, 0, 0, 0.82);
+  padding: 52px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
   color: $text-primary;
+  overflow: hidden;
+  animation: lightboxBackdropFade 0.16s ease-out;
+}
 
-  &::backdrop {
-    background: rgba(0, 0, 0, 0.82);
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.floatingControls {
+  position: absolute;
+  top: 44px;
+  right: 20px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.zoomDropdownWrap {
+  position: relative;
+}
+
+.zoomTrigger {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid $border-color;
+  border-radius: 999px;
+  background: $bg-elevated;
+  color: $text-primary;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+
+  &:hover,
+  &.controlActive {
+    background: var(--item-hover-bg);
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-primary;
+    outline-offset: 2px;
   }
 }
 
-.modal[open] {
-  display: grid;
-}
-
-.dialog {
-  width: min(100%, 1200px);
-  height: min(100%, 900px);
-  min-height: 0;
+.zoomMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 110px;
+  padding: 4px;
+  border: 1px solid $border-color;
+  border-radius: $radius-md;
+  background: $bg-elevated;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
   display: flex;
   flex-direction: column;
-  border: 1px solid $border-color;
-  border-radius: $radius-lg;
-  background: $bg-elevated;
-  color: $text-primary;
-  overflow: hidden;
-  outline: none;
+  gap: 2px;
+  z-index: 50;
 }
 
-.header {
-  min-height: 48px;
+.zoomMenuItem {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: $spacing-md;
-  padding: $spacing-sm $spacing-md;
-  border-bottom: 1px solid $border-subtle;
-}
-
-.fileName {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: $text-base;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: $text-secondary;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+
+  &:hover {
+    background: var(--item-hover-bg);
+    color: $text-primary;
+  }
 }
 
-.closeButton {
+.zoomMenuItemActive {
+  background: var(--item-hover-bg);
+  color: $text-primary;
+  font-weight: 600;
+}
+
+.circleControlButton {
   width: 32px;
   height: 32px;
   flex: 0 0 auto;
@@ -61,13 +124,14 @@
   padding: 0;
   border: 1px solid $border-color;
   border-radius: 50%;
-  background: transparent;
-  color: $text-secondary;
+  background: $bg-elevated;
+  color: $text-primary;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 
   &:hover {
     background: var(--item-hover-bg);
-    color: $text-primary;
   }
 
   &:focus-visible {
@@ -79,25 +143,57 @@
 .imageStage {
   flex: 1 1 auto;
   min-height: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: $spacing-md;
-  background: $bg-primary;
+  overflow: auto;
+}
+
+.imageStageZoomed {
+  align-items: safe center;
+  justify-content: safe center;
 }
 
 .image {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
+  max-width: min(100%, calc(100vw - 120px));
+  max-height: calc(100vh - 130px);
   object-fit: contain;
+  background: #ffffff;
+  border-radius: $radius-md;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  transition: width 0.12s ease;
+  animation: lightboxImageEnter 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes lightboxBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lightboxImageEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @media (max-width: 640px) {
   .modal {
-    padding: $spacing-sm;
+    padding: 48px $spacing-sm $spacing-sm;
   }
 
-  .dialog {
-    border-radius: $radius-md;
+  .floatingControls {
+    top: 40px;
+    right: 12px;
   }
 }

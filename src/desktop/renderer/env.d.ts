@@ -26,7 +26,20 @@ declare global {
     minimizeWindow: () => void
     maximizeWindow: () => void
     closeWindow: () => void
+    isWindowMaximized?: () => Promise<boolean>
+    subscribeWindowMaximized?: (listener: (isMaximized: boolean) => void) => () => void
     selectFolder: () => Promise<SelectedFolderInfo | null>
+    selectFiles?: () => Promise<string[]>
+    readImageFile?: (
+      filePath: string,
+      workspacePath?: string | null,
+    ) => Promise<{ name: string; mimeType: string; dataUrl: string } | null>
+    saveImage?: (
+      src: string,
+      name?: string,
+    ) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string }>
+    getHomeFolder?: () => Promise<SelectedFolderInfo>
+    getPathForFile?: (file: File) => string
     getAuthState: () => Promise<AuthState>
     login: (username: string, password: string) => Promise<AuthState>
     logout: (options?: { force?: boolean }) => Promise<{ remoteLogoutSucceeded: boolean }>
@@ -68,6 +81,10 @@ declare global {
     openMediaPath: (filePath: string) => Promise<OpenMediaPathResult>
     openLocalFile: (filePath: string, workspacePath?: string | null) => Promise<OpenMediaPathResult | { ok: true; revealed: true }>
     searchWorkspaceFiles: (workspacePath: string, query: string) => Promise<Array<{ path: string; name: string; dir: string }>>
+    listWorkspaceEntries: (
+      workspacePath: string,
+      subDir?: string,
+    ) => Promise<Array<{ path: string; name: string; dir: string; kind: "file" | "folder"; mtimeMs: number }>>
     searchSidebar: (query: string) => Promise<SidebarSearchResult>
     openLogWindow: () => Promise<void>
     getLogHistory: () => Promise<

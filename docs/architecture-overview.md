@@ -68,7 +68,7 @@ SQLite, plugin catalog/installer, login/token lifecycle, and context compaction 
 3. **Review `ON DELETE CASCADE` on project → sessions/messages.** It can erase user-visible chat history when a project is removed. Decide whether project removal should soft-delete/restrict and retain sessions, or explicitly purge them. This is a desktop retention choice, not billing retention.
 4. **Plugin persistence is only a stub.** `plugins` stores key/version/path/config/default-enabled but lacks catalog/source, immutable installation version/digest, component provenance, and separate install vs enable state.
 5. **No `session_plugins`.** Add only if per-session plugin overrides are wanted. Consider project defaults plus session exceptions because project is the workspace grouping; this is a proposal, not a settled preference.
-6. **DB/source mismatch:** DB assigns Main ownership of MCP/skills and has session overrides; current runtime reads MCP from `MCP_SERVERS` environment and global skills from `~/.ccodex/skills`. SQLite adapter and integration are absent.
+6. **DB/source mismatch:** DB assigns Main ownership of MCP/skills and has session overrides; current runtime reads MCP from `MCP_SERVERS` environment and global skills from `~/.ccodex/<ldap>/skills`. SQLite adapter and integration are absent.
 7. **No need for `turns`, `tool_calls`, or `permission_grants` yet** unless UI/query/recovery requirements need independent records. Current `client_request_id` groups a user/assistant pair; `parts_json` stores tool activity; permission requests are runtime state. Avoid normalization tables without a consumer, but add them if analytics, granular replay, durable grants, or queries become requirements.
 
 ### Redundant or conditional fields/tables

@@ -58,7 +58,7 @@ export async function encodeImageWithinLimit({
     if (jpeg.byteSize <= maxBytes) return jpeg
   }
 
-  throw new ImageResizeError("Image could not be compressed below 5 MB.")
+  throw new ImageResizeError("File is too large")
 }
 
 export async function resizeImageFile(file: File): Promise<PromptImageAttachment> {

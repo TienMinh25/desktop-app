@@ -29,8 +29,8 @@ class TrackingEnvironment extends LocalExecutionEnvironment {
 
 function functionCall(name: string, argumentsValue: unknown, callId: string): ChatStreamEvent {
   return {
-    type: "response.output-items", finishReason: "tool_calls",
-    items: [
+    type: "response.completed", finish_reason: "tool_calls",
+    output: [
       {
         type: "function_call",
         id: `fc_${callId}`,
@@ -44,8 +44,8 @@ function functionCall(name: string, argumentsValue: unknown, callId: string): Ch
 
 function assistantOutput(text: string): ChatStreamEvent {
   return {
-    type: "response.output-items", finishReason: "stop",
-    items: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
+    type: "response.completed", finish_reason: "stop",
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
   };
 }
 
@@ -71,7 +71,6 @@ it("serializes prompts for the same session", async () => {
         await firstGate;
       }
       yield assistantOutput("ok");
-      yield { type: "stream.finished" };
       activeStreams -= 1;
     },
   };
@@ -254,11 +253,9 @@ it("passes the selected approval mode from chat command through runtime to permi
       modelTurn += 1;
       if (modelTurn === 1) {
         yield functionCall("write", {}, "call-write");
-        yield { type: "stream.finished" };
       } else {
-        yield { type: "text.delta", text: "done" };
+        yield { type: "response.output_text.delta", delta: "done" };
         yield assistantOutput("done");
-        yield { type: "stream.finished" };
       }
     },
   };
@@ -297,6 +294,59 @@ it("passes the selected approval mode from chat command through runtime to permi
   ).toBe(true);
 });
 
+it("releases a pending permission request when the user stops the turn", async () => {
+  const events: HarnessEvent[] = [];
+  let permissionRequested!: () => void;
+  const requested = new Promise<void>((resolve) => {
+    permissionRequested = resolve;
+  });
+  let turnFailed!: () => void;
+  const failed = new Promise<void>((resolve) => {
+    turnFailed = resolve;
+  });
+  const tool: HarnessTool = {
+    definition: { type: "function", name: "write", description: "write", parameters: { type: "object" } },
+    async permissionRequests() {
+      return [{ tool: "write", action: "write", resource: "file.txt", reason: "Write a file" }];
+    },
+    async execute() {
+      return "written";
+    },
+  };
+  const tools = new ToolRegistry();
+  tools.register(tool);
+  const runtime = new HarnessRuntime({
+    turns: new InMemoryTurnStore(1002),
+    tools,
+    permissions: new PermissionManager((event) => {
+      if (event.type === "permission.required") permissionRequested();
+    }),
+    createChatModel: () => ({ async *stream() { yield functionCall("write", {}, "call-write"); } }),
+    createExecutionEnvironment: (path) => new TrackingEnvironment(path),
+    emit(event) {
+      events.push(event);
+      if (event.type === "chat.failed") turnFailed();
+    },
+  });
+
+  runtime.submit({
+    type: "chat.submit", modelId: 1,
+    requestId: "stopped-approval",
+    sessionId: "stopped-approval-session",
+    prompt: "write",
+    model: "test",
+    approvalMode: "manual",
+  });
+  await requested;
+  runtime.cancelSession({ type: "chat.cancel", sessionId: "stopped-approval-session" });
+  await failed;
+
+  expect(events.find((event) => event.type === "chat.failed")).toMatchObject({
+    requestId: "stopped-approval",
+    message: "Cancelled",
+  });
+});
+
 it("routes an inline question answer back into the model tool result", async () => {
   const events: HarnessEvent[] = [];
   let finish!: () => void;
@@ -323,10 +373,9 @@ it("routes an inline question answer back into the model tool result", async () 
         const lastMessage = request.input.at(-1);
         if (lastMessage?.type === "function_call_output" && typeof lastMessage.output === "string")
           answersSeenByModel.push(lastMessage.output);
-        yield { type: "text.delta", text: "Got it" };
+        yield { type: "response.output_text.delta", delta: "Got it" };
         yield assistantOutput("Got it");
       }
-      yield { type: "stream.finished" };
     },
   };
   const tools = new ToolRegistry();
@@ -397,7 +446,6 @@ it("emits chat.started only after beginTurn succeeds and turns TurnConflictError
     createChatModel: () => ({
       async *stream() {
         yield assistantOutput("never");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -481,7 +529,6 @@ it("emits context.warning after chat.started when AGENTS.md triggers a warning",
       createChatModel: () => ({
         async *stream() {
           yield assistantOutput("ok");
-          yield { type: "stream.finished" };
         },
       }),
       createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -539,7 +586,6 @@ it("tries a failed finish after the completed write throws and emits chat.failed
     createChatModel: () => ({
       async *stream() {
         yield assistantOutput("answer");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -593,7 +639,6 @@ it("a rolled back completed write leaves the session usable for the next prompt"
     createChatModel: () => ({
       async *stream() {
         yield assistantOutput("answer");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -675,7 +720,6 @@ it("emits chat.failed and never chat.completed when appendSteps fails", async ()
     createChatModel: () => ({
       async *stream() {
         yield functionCall("echo", {}, "c1");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -730,7 +774,6 @@ it("stops before executing a tool when the session disappears", async () => {
       async *stream() {
         store.deleteSession("s-gone");
         yield functionCall("echo", {}, "c1");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -782,7 +825,6 @@ it("fails a tool call on round 25 before persisting or executing it", async () =
       async *stream(request) {
         requests.push(request);
         yield functionCall("echo", {}, `call-${requests.length}`);
-        yield { type: "stream.finished" };
       },
     }),
     emit(event) {
@@ -855,8 +897,8 @@ it("stores read media as blob for small images and path reference for PDFs", asy
         round += 1;
         if (round === 1) {
           yield {
-            type: "response.output-items", finishReason: "tool_calls",
-            items: [
+            type: "response.completed", finish_reason: "tool_calls",
+            output: [
               {
                 type: "function_call",
                 id: "fc_img",
@@ -876,7 +918,6 @@ it("stores read media as blob for small images and path reference for PDFs", asy
         } else {
           yield assistantOutput("Read both files");
         }
-        yield { type: "stream.finished" };
       },
     };
 
@@ -973,7 +1014,6 @@ it("Stop cancels the running turn: stored as failed Cancelled, chat.failed emitt
           );
         }
         yield assistantOutput("second answer");
-        yield { type: "stream.finished" } as ChatStreamEvent;
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),

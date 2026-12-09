@@ -36,7 +36,7 @@ interface StoreHarness {
 function createSqliteHarness(migrations?: readonly string[]): { harness: StoreHarness; db: Db } {
   const db = new Database(":memory:") as unknown as Db
   configureConnection(db)
-  migrate(db, undefined, migrations)
+  migrate(db, migrations)
   db.exec("INSERT INTO projects (id, key, name, fetched_at) VALUES ('1002', 'P-1', 'Project', 1)")
 
   let tick = 1_000

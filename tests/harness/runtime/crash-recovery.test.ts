@@ -93,8 +93,8 @@ for (const milestone of ["begin", "calls", "first-output"]) {
               async *stream(request) {
                 inputs.push(request.input);
                 yield {
-                  type: "response.output-items", finishReason: "stop",
-                  items: [
+                  type: "response.completed", finish_reason: "stop",
+                  output: [
                     {
                       type: "message",
                       role: "assistant",

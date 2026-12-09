@@ -1,4 +1,5 @@
 import type { FormEvent } from "react"
+import { CloseIcon } from "../../../../../assets/icons"
 import styles from "../CustomizePanel.module.scss"
 
 interface AddCustomConnectorModalProps {
@@ -33,14 +34,7 @@ export function AddCustomConnectorModal({
             aria-label="Close modal"
             onClick={onClose}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M3.5 3.5l9 9M12.5 3.5l-9 9"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
+            <CloseIcon size={16} />
           </button>
         </div>
 

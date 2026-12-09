@@ -1,5 +1,6 @@
 import { AUTH_SERVICE_UNAVAILABLE_MESSAGE, type AuthState } from "../../../../contracts/auth"
 import type { ActiveTerm, ConsentStatusData } from "../../../../contracts/consents"
+import { DESKTOP_MESSAGES } from "../../constants"
 import { formatGeneralErrorMessage } from "../../utils/error-message"
 import { createAppStore } from "../create-store"
 import { toast } from "./toast.store"
@@ -31,6 +32,7 @@ interface AuthStoreState {
   termsDeclinedError: string | null
   loginResetCounter: number
   isSignOutConfirmOpen: boolean
+  isSigningOut: boolean
 
   actions: {
     initAuth: () => () => void
@@ -63,7 +65,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
         )
       } catch (error) {
         if (get().authState?.authenticated) {
-          toast.error(formatGeneralErrorMessage(error, "Could not verify Terms & Conditions status."))
+          toast.error(formatGeneralErrorMessage(error, DESKTOP_MESSAGES.AUTH.VERIFY_TERMS_FAILED))
         }
         set(
           { consentStatus: null, activeTerms: [], isConsentLoading: false },
@@ -87,6 +89,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
     termsDeclinedError: null,
     loginResetCounter: 0,
     isSignOutConfirmOpen: false,
+    isSigningOut: false,
 
     actions: {
       initAuth: () => {
@@ -113,7 +116,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
           const wasAuthenticated = Boolean(get().authState?.authenticated)
           applyAuthState(state, AUTH_ACTIONS.EVENT_STATE)
           if (wasAuthenticated && !state.authenticated && !isIntentionalSignOut) {
-            toast.error("Your session has expired. Please sign in again.")
+            toast.error(DESKTOP_MESSAGES.AUTH.SESSION_EXPIRED)
           }
         })
 
@@ -180,7 +183,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
           )
         } catch (error) {
           if (get().authState?.authenticated) {
-            toast.error(formatGeneralErrorMessage(error, "Could not submit Terms & Conditions consent."))
+            toast.error(formatGeneralErrorMessage(error, DESKTOP_MESSAGES.AUTH.SUBMIT_TERMS_FAILED))
           }
           set({ isSubmittingConsent: false }, false, AUTH_ACTIONS.CONSENT_FAILED)
         }
@@ -220,7 +223,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
           toast.error(AUTH_SERVICE_UNAVAILABLE_MESSAGE)
           return
         }
-        set({ isSignOutConfirmOpen: false }, false, AUTH_ACTIONS.CONFIRM_SIGN_OUT)
+        set({ isSignOutConfirmOpen: false, isSigningOut: true }, false, AUTH_ACTIONS.CONFIRM_SIGN_OUT)
         isIntentionalSignOut = true
         void window.desktop
           .logout()
@@ -236,6 +239,7 @@ export const useAuthStore = createAppStore<AuthStoreState>("AuthStore", (set, ge
           })
           .finally(() => {
             isIntentionalSignOut = false
+            set({ isSigningOut: false }, false, AUTH_ACTIONS.LOGGED_OUT)
           })
       },
     },

@@ -14,7 +14,7 @@ import { getSystemDispatcher } from "../../infrastructure/http/system-ca"
 import { logger } from "../../infrastructure/logging/logger"
 import type { AuthSessionStore } from "./auth-session-store"
 
-const AUTH_REQUEST_TIMEOUT_MS = 15_000
+const AUTH_REQUEST_TIMEOUT_MS = 60_000
 
 export class AuthServiceError extends Error {
   constructor(

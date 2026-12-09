@@ -24,7 +24,6 @@ export interface HarnessRuntimeOptions {
   askUser?(question: UserQuestion): Promise<string>
   cancelQuestionsForSession?(sessionId: string): void
   emit(event: HarnessEvent): void
-  configurationError?: string | null
   platform?: string
   now?: () => Date
 }
@@ -74,11 +73,13 @@ export class HarnessRuntime {
 
   cancelSession(command: CancelChatCommand): void {
     this.options.cancelQuestionsForSession?.(command.sessionId)
+    this.options.permissions.cancelSession(command.sessionId)
     this.sessionAbortControllers.get(command.sessionId)?.abort()
   }
 
   deleteSession(command: DeleteSessionCommand): void {
     this.options.cancelQuestionsForSession?.(command.sessionId)
+    this.options.permissions.cancelSession(command.sessionId)
     this.sessionAbortControllers.get(command.sessionId)?.abort()
     const queue = this.sessionQueues.get(command.sessionId)
     if (!queue) {
@@ -133,10 +134,6 @@ export class HarnessRuntime {
   private async runPrompt(command: SubmitPromptCommand): Promise<void> {
     const emit = this.options.emit
     const fail = (message: string) => this.emitFailure(command, message)
-    if (this.options.configurationError) {
-      fail(this.options.configurationError)
-      return
-    }
 
     const workspacePath = resolveWorkspacePath(command.workspacePath, homedir())
     const goalScopeId = command.goalId ? `goal:${command.sessionId}:${command.goalId}` : undefined
@@ -147,6 +144,7 @@ export class HarnessRuntime {
     let model: ChatModel | undefined
     let turn: TurnHandle | undefined
     let finished = false
+    let currentRoundText = ""
 
     try {
       const begun = this.options.turns.beginTurn({
@@ -220,6 +218,7 @@ export class HarnessRuntime {
       const activeTurn = turn
       const readCallPaths = new Map<string, string>()
       const persistBatch = async (items: readonly ResponseInputItem[]): Promise<void> => {
+        currentRoundText = ""
         const storedItems: StoredMessagePart[] = []
         const blobs: MediaBlob[] = []
         for (const item of items) {
@@ -251,9 +250,12 @@ export class HarnessRuntime {
         persistBatch,
         context: toolContext,
         signal: abortController.signal,
-        onTextDelta(text) { emit({ type: HARNESS_EVENT_TYPES.ASSISTANT_DELTA, requestId: command.requestId, sessionId: command.sessionId, text }) },
-        onToolStarted(toolCallId, toolName) { emit({ type: HARNESS_EVENT_TYPES.TOOL_STARTED, requestId: command.requestId, sessionId: command.sessionId, toolCallId, toolName }) },
-        onToolCompleted(toolCallId, toolName) { emit({ type: HARNESS_EVENT_TYPES.TOOL_COMPLETED, requestId: command.requestId, sessionId: command.sessionId, toolCallId, toolName }) },
+        onTextDelta(text) {
+          currentRoundText += text
+          emit({ type: HARNESS_EVENT_TYPES.ASSISTANT_DELTA, requestId: command.requestId, sessionId: command.sessionId, text })
+        },
+        onToolStarted(toolCallId, toolName, detail) { emit({ type: HARNESS_EVENT_TYPES.TOOL_STARTED, requestId: command.requestId, sessionId: command.sessionId, toolCallId, toolName, ...(detail ? { detail } : {}) }) },
+        onToolCompleted(toolCallId, toolName, output) { emit({ type: HARNESS_EVENT_TYPES.TOOL_COMPLETED, requestId: command.requestId, sessionId: command.sessionId, toolCallId, toolName, ...(output ? { output } : {}) }) },
         onToolFailed(toolCallId, toolName, message) { emit({ type: HARNESS_EVENT_TYPES.TOOL_FAILED, requestId: command.requestId, sessionId: command.sessionId, toolCallId, toolName, message }) },
       })
 
@@ -268,7 +270,13 @@ export class HarnessRuntime {
       // A failed completed write rolls back, so the row is still running and must be marked failed or the session stays blocked
       if (turn && !finished && !(error instanceof TurnGoneError)) {
         try {
-          this.options.turns.finishTurn(turn, { state: "failed", errorMessage: message })
+          const partialItems: StoredMessagePart[] =
+            cancelled && currentRoundText.length > 0 ? [{ type: "text", text: currentRoundText }] : []
+          this.options.turns.finishTurn(turn, {
+            ...(partialItems.length > 0 ? { items: partialItems } : {}),
+            state: "failed",
+            errorMessage: message,
+          })
         } catch (finishError) {
           if (finishError instanceof TurnGoneError) {
             fail("Session was deleted.")

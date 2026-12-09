@@ -4,7 +4,7 @@ import {
   closeQuestionFlow,
   getNumberKeyChoiceIndex,
   QUESTION_SKIPPED_ANSWER,
-} from "../../src/desktop/renderer/pages/WorkspacePage/components/PromptBar/components/question-flow"
+} from "../../src/desktop/renderer/pages/WorkspacePage/components/PromptBar/utils/question-flow"
 
 const questions = [{ id: "first" }, { id: "second" }]
 

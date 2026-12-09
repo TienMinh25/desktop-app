@@ -58,21 +58,11 @@ export interface PermissionRequiredEvent extends SessionEvent {
   reason: string
 }
 
-export interface PermissionExpiredEvent extends SessionEvent {
-  type: typeof HARNESS_EVENT_TYPES.PERMISSION_EXPIRED
-  permissionRequestId: string
-}
-
 export interface QuestionRequiredEvent extends SessionEvent {
   type: typeof HARNESS_EVENT_TYPES.QUESTION_REQUIRED
   questionRequestId: string
   prompt: string
   choices?: string[]
-}
-
-export interface QuestionExpiredEvent extends SessionEvent {
-  type: typeof HARNESS_EVENT_TYPES.QUESTION_EXPIRED
-  questionRequestId: string
 }
 
 export interface TodoUpdatedEvent extends SessionEvent {
@@ -86,12 +76,14 @@ export interface ToolStartedEvent extends SessionEvent {
   type: typeof HARNESS_EVENT_TYPES.TOOL_STARTED
   toolCallId: string
   toolName: string
+  detail?: string
 }
 
 export interface ToolCompletedEvent extends SessionEvent {
   type: typeof HARNESS_EVENT_TYPES.TOOL_COMPLETED
   toolCallId: string
   toolName: string
+  output?: string
 }
 
 export interface ToolFailedEvent extends SessionEvent {
@@ -101,4 +93,4 @@ export interface ToolFailedEvent extends SessionEvent {
   message: string
 }
 
-export type HarnessEvent = PongEvent | HarnessReadyEvent | HarnessExitedEvent | AssistantDeltaEvent | ChatCompletedEvent | ChatQueuedEvent | ChatStartedEvent | ChatFailedEvent | ContextWarningEvent | PermissionRequiredEvent | PermissionExpiredEvent | QuestionRequiredEvent | QuestionExpiredEvent | TodoUpdatedEvent | ToolStartedEvent | ToolCompletedEvent | ToolFailedEvent
+export type HarnessEvent = PongEvent | HarnessReadyEvent | HarnessExitedEvent | AssistantDeltaEvent | ChatCompletedEvent | ChatQueuedEvent | ChatStartedEvent | ChatFailedEvent | ContextWarningEvent | PermissionRequiredEvent | QuestionRequiredEvent | TodoUpdatedEvent | ToolStartedEvent | ToolCompletedEvent | ToolFailedEvent

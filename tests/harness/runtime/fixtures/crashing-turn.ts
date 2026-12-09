@@ -46,7 +46,7 @@ const runtime = new HarnessRuntime({
   createExecutionEnvironment: (path) => new LocalExecutionEnvironment(path),
   createChatModel: () => ({
     async *stream() {
-      yield { type: "response.output-items", finishReason: "tool_calls", items: ["one", "two"].map((id) => ({
+      yield { type: "response.completed", finish_reason: "tool_calls", output: ["one", "two"].map((id) => ({
         type: "function_call", id: "fc-" + id, call_id: id, name: "record", arguments: JSON.stringify({ id }),
       })) }
     },

@@ -7,7 +7,9 @@ import { validate } from "./src/infrastructure/config/environment"
 const root = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig(({ command, mode }) => {
-  const fileEnv = loadEnv(mode, root, "")
+  // Production builds must receive configuration through the process environment.
+  // Keep .env loading for local dev/preview only.
+  const fileEnv = command === "build" ? {} : loadEnv(mode, root, "")
   const pick = (key: string): string => process.env[key]?.trim() || fileEnv[key]?.trim() || ""
 
   const rawEnv = {
@@ -18,13 +20,12 @@ export default defineConfig(({ command, mode }) => {
     MCP_REGISTRY_BASE_URL: pick("MCP_REGISTRY_BASE_URL"),
     MCP_REGISTRY_API_VERSION: pick("MCP_REGISTRY_API_VERSION"),
     UPDATE_FEED_URL: pick("UPDATE_FEED_URL"),
-    CCODEX_DB_PATH: pick("CCODEX_DB_PATH"),
   }
 
   if (command === "build") {
     if (!rawEnv.BACKEND_HOST) {
       throw new Error(
-        "BACKEND_HOST is required for build. Set BACKEND_HOST in .env or pass it via environment variables.",
+        "BACKEND_HOST is required for build. Export it or pass BACKEND_HOST=... to the build command.",
       )
     }
     validate(rawEnv)

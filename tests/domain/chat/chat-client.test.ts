@@ -182,14 +182,13 @@ it("POSTs api/v2/chat/responses and assembles the doc section 3 text answer stre
     expect(sentBody).not.toHaveProperty("provider")
 
     expect(events).toEqual([
-      { type: "text.delta", text: "Xin" },
-      { type: "text.delta", text: " chào!" },
+      { type: "response.output_text.delta", delta: "Xin" },
+      { type: "response.output_text.delta", delta: " chào!" },
       {
-        type: "response.output-items",
-        items: [{ type: "message", id: "msg_1", role: "assistant", content: "Xin chào!" }],
-        finishReason: "stop",
+        type: "response.completed",
+        output: [{ type: "message", id: "msg_1", role: "assistant", content: "Xin chào!" }],
+        finish_reason: "stop",
       },
-      { type: "stream.finished" },
     ])
   } finally {
     await client.close()
@@ -231,14 +230,13 @@ it("streams reasoning deltas and preserves the done reasoning item verbatim for 
     }
 
     expect(events).toEqual([
-      { type: "reasoning.delta", text: "Đang phân tích yêu cầu." },
-      { type: "reasoning.delta", text: "Đang tìm cách trả lời." },
+      { type: "response.reasoning_text.delta", delta: "Đang phân tích yêu cầu." },
+      { type: "response.reasoning_summary_text.delta", delta: "Đang tìm cách trả lời." },
       {
-        type: "response.output-items",
-        items: [expectedReasoningItem],
-        finishReason: "stop",
+        type: "response.completed",
+        output: [expectedReasoningItem],
+        finish_reason: "stop",
       },
-      { type: "stream.finished" },
     ])
 
     // Replay the verbatim reasoning item in a follow-up request.
@@ -262,7 +260,7 @@ it("streams reasoning deltas and preserves the done reasoning item verbatim for 
   }
 })
 
-it("assembles the doc section 4 function call fixture with finishReason tool_calls", async () => {
+it("assembles the doc section 4 function call fixture with finish_reason tool_calls", async () => {
   const client = createChatClient(async () => sseResponse(DOC_FUNCTION_CALL_SSE), { modelId: 2 })
   try {
     const events = await collectEvents(
@@ -274,8 +272,8 @@ it("assembles the doc section 4 function call fixture with finishReason tool_cal
 
     expect(events).toEqual([
       {
-        type: "response.output-items",
-        items: [
+        type: "response.completed",
+        output: [
           {
             type: "function_call",
             id: "fc_1",
@@ -284,9 +282,8 @@ it("assembles the doc section 4 function call fixture with finishReason tool_cal
             arguments: '{"scope":"desktop"}',
           },
         ],
-        finishReason: "tool_calls",
+        finish_reason: "tool_calls",
       },
-      { type: "stream.finished" },
     ])
   } finally {
     await client.close()
@@ -465,6 +462,67 @@ it("adapts legacy harness requests to exact Go ChatRequest wire schema with zero
   }
 })
 
+it("sends tool media in one user message after the run of function_call_output items", async () => {
+  let sentBody: Record<string, unknown> | undefined
+  const client = createChatClient(async (_input, init) => {
+    sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+    return sseResponse(DOC_TEXT_ANSWER_SSE)
+  })
+  const call = (id: string) => ({ type: "function_call", id: `fc_${id}`, call_id: id, name: "read_file", arguments: "{}" })
+
+  try {
+    await collectEvents(client.stream({
+      project_id: 7,
+      model: "gpt-4o",
+      input: [
+        { role: "user", content: "look" },
+        call("c1"),
+        call("c2"),
+        { type: "function_call_output", call_id: "c1", output: [{ type: "input_text", text: "a.png" }, { type: "input_image", image_url: ONE_PIXEL_PNG_DATA_URL, detail: "auto" }] },
+        { role: "system", content: "a reminder between tool outputs" },
+        { type: "function_call_output", call_id: "c2", output: [{ type: "input_file", filename: "guide.pdf", file_data: SAMPLE_PDF_DATA_URL }] },
+        { role: "user", content: "next" },
+      ],
+    }))
+
+    expect((sentBody!.input as unknown[]).slice(3)).toEqual([
+      { type: "function_call_output", call_id: "c1", output: "a.png\n[image attached in the next user message]" },
+      { type: "function_call_output", call_id: "c2", output: "[file guide.pdf attached in the next user message]" },
+      {
+        type: "message",
+        role: "user",
+        content: [
+          { type: "input_text", text: "Attachments from tool call c1:" },
+          { type: "input_image", image_url: ONE_PIXEL_PNG_DATA_URL },
+          { type: "input_text", text: "Attachments from tool call c2:" },
+          { type: "input_file", filename: "guide.pdf", file_data: SAMPLE_PDF_DATA_URL },
+        ],
+      },
+      { type: "message", role: "user", content: "next" },
+    ])
+  } finally {
+    await client.close()
+  }
+})
+
+it("rejects a delta whose item_id was never added instead of guessing by output_index", async () => {
+  const client = createChatClient(async () => sseResponse([
+    "event: response.output_item.added",
+    'data: {"output_index":0,"item":{"type":"message","id":"msg_1"}}',
+    "",
+    "event: response.output_text.delta",
+    'data: {"output_index":0,"item_id":"msg_other","content_index":0,"delta":"x"}',
+    "",
+    "",
+  ].join("\n")))
+  try {
+    await expect(collectEvents(client.stream({ project_id: 7, model: "gpt-4o", input: [{ role: "user", content: "hi" }] })))
+      .rejects.toThrow("response.output_text.delta refers to an unknown item_id")
+  } finally {
+    await client.close()
+  }
+})
+
 it("assembles items in output_index order, handles omitted deltas, accepts >1MB frames, and stops at response.completed", async () => {
   const largeArgument = "x".repeat(1_100_000)
   const serializedArgs = JSON.stringify({ path: "large.txt", content: largeArgument })
@@ -508,16 +566,15 @@ it("assembles items in output_index order, handles omitted deltas, accepts >1MB 
       client.stream({ project_id: 1, input: [{ type: "message", role: "user", content: "write" }] }),
     )
     expect(events).toEqual([
-      { type: "text.delta", text: "Writing file." },
+      { type: "response.output_text.delta", delta: "Writing file." },
       {
-        type: "response.output-items",
-        items: [
+        type: "response.completed",
+        output: [
           { type: "message", id: "msg_0", role: "assistant", content: "Writing file." },
           { type: "function_call", id: "fc_large", call_id: "call_large", name: "write", arguments: serializedArgs },
         ],
-        finishReason: "tool_calls",
+        finish_reason: "tool_calls",
       },
-      { type: "stream.finished" },
     ])
   } finally {
     await client.close()
@@ -614,7 +671,7 @@ it("surfaces HTTP status, metadata.code, and error text for API v2 non-2xx respo
 })
 
 it.each([
-  ["EOF after text delta", 'event: response.output_text.delta\ndata: {"output_index":0,"item_id":"msg_1","content_index":0,"delta":"partial"}\n\n', "Responses stream ended before response.completed"],
+  ["EOF after text delta", 'event: response.output_item.added\ndata: {"output_index":0,"item":{"type":"message","id":"msg_1"}}\n\nevent: response.output_text.delta\ndata: {"output_index":0,"item_id":"msg_1","content_index":0,"delta":"partial"}\n\n', "Responses stream ended before response.completed"],
   ["EOF after response.created", 'event: response.created\ndata: {"model":"gpt-4o","status":"in_progress"}\n\n', "Responses stream ended before response.completed"],
   ["[DONE] marker", "data: [DONE]\n\n", "Responses stream ended before response.completed"],
   ["malformed JSON", "event: response.created\ndata: {bad json}\n\n", "Invalid Responses stream event"],
@@ -732,13 +789,13 @@ it("cancels both pre-aborted and mid-stream requests via AbortSignal", async () 
           abortController.signal,
         )) {
           received.push(event)
-          if (event.type === "text.delta") {
+          if (event.type === "response.output_text.delta") {
             abortController.abort(new Error("user clicked stop"))
           }
         }
       })(),
     ).rejects.toThrow("user clicked stop")
-    expect(received).toEqual([{ type: "text.delta", text: "part" }])
+    expect(received).toEqual([{ type: "response.output_text.delta", delta: "part" }])
   } finally {
     await midStreamClient.close()
   }

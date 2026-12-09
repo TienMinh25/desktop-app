@@ -28,7 +28,7 @@ import { configureConnection, migrate, type Db } from "../../src/infrastructure/
 function memoryDb(migrations?: readonly string[]): Db {
   const db = new Database(":memory:") as unknown as Db
   configureConnection(db)
-  migrate(db, undefined, migrations)
+  migrate(db, migrations)
   return db
 }
 
@@ -73,7 +73,7 @@ test("listSessionHistory returns the agent loop's tool statuses and assistant te
           { type: "output_text", text: "Bash was denied." },
         ],
       }]
-      yield { type: "response.output-items", items, finishReason: round === 1 ? "tool_calls" : "stop" }
+      yield { type: "response.completed", output: items, finish_reason: round === 1 ? "tool_calls" : "stop" }
     },
   }, {
     buildRequest: () => ({ project_id: 1, model: "test", input: [], tools: tools.definitions() }),

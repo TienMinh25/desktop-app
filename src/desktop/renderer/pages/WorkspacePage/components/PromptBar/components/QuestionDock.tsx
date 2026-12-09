@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
+import { EditIcon, QuestionCircleIcon } from "../../../../../assets/icons"
 import type { TurnState } from "../../../../../stores"
 import { splitTitleAndBody } from "../../../../../utils/text"
 import {
@@ -7,7 +8,7 @@ import {
   getNumberKeyChoiceIndex,
   type QuestionAnswerInput,
   type QuestionSubmission,
-} from "./question-flow"
+} from "../utils/question-flow"
 import styles from "./QuestionDock.module.scss"
 
 type DockQuestion = NonNullable<TurnState["question"]>
@@ -16,10 +17,10 @@ interface QuestionDockProps {
   className?: string
   questions: readonly DockQuestion[]
   onAnswer: (questionId: string, answer: string) => void
-  onStop: () => void
+  onStop?: () => void
 }
 
-export function QuestionDock({ className, questions, onAnswer, onStop }: QuestionDockProps) {
+export function QuestionDock({ className, questions, onAnswer }: QuestionDockProps) {
   const [currentIndex, setCurrentIndex] = useState(0)
   const [answers, setAnswers] = useState<Readonly<Record<string, string>>>({})
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({})
@@ -109,19 +110,11 @@ export function QuestionDock({ className, questions, onAnswer, onStop }: Questio
       <div className={styles.header}>
         <div className={styles.headerLabel}>
           <span className={styles.questionIcon} aria-hidden="true">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-              <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.35" />
-              <path d="M6.4 6.25a1.75 1.75 0 1 1 2.75 1.43C8.45 8.2 8 8.6 8 9.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-              <circle cx="8" cy="11.6" r=".7" fill="currentColor" />
-            </svg>
+            <QuestionCircleIcon size={15} />
           </span>
           <span>Question</span>
         </div>
         <div className={styles.headerActions}>
-          <button type="button" className={styles.stopButton} onClick={onStop}>
-            <span className={styles.stopIcon} aria-hidden="true" />
-            Stop
-          </button>
           {questions.length > 1 && (
             <div className={styles.pager} aria-label="Question navigation">
               <button
@@ -184,10 +177,7 @@ export function QuestionDock({ className, questions, onAnswer, onStop }: Questio
       <form className={styles.footer} onSubmit={submitCurrent}>
         <label className={styles.customAnswer}>
           <span className={styles.pencilIcon} aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path d="m10.9 2.4 2.7 2.7-7.5 7.5-3.3.6.6-3.3 7.5-7.5Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-              <path d="m9.6 3.7 2.7 2.7" stroke="currentColor" strokeWidth="1.3" />
-            </svg>
+            <EditIcon size={14} />
           </span>
           <input
             ref={inputRef}

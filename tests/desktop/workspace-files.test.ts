@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { searchWorkspaceFiles } from "../../src/desktop/main/workspace-files"
+import { listWorkspaceEntries, searchWorkspaceFiles } from "../../src/desktop/main/workspace-files"
 
 describe("searchWorkspaceFiles", () => {
   it("skips ignored directories such as node_modules and .git", async () => {
@@ -68,6 +68,44 @@ describe("searchWorkspaceFiles", () => {
       expect(await searchWorkspaceFiles("", "file")).toEqual([])
       expect(await searchWorkspaceFiles(`${dir}\0extra`, "file")).toEqual([])
       expect(await searchWorkspaceFiles(null, "file")).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("listWorkspaceEntries", () => {
+  it("lists files and sub-folders sorted by modified time from newest to oldest and supports opening sub-folders", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ccodex-ws-list-")))
+    try {
+      const folder = join(dir, "docs")
+      const olderFile = join(dir, "older.md")
+      const newerFile = join(dir, "newer.md")
+      const nestedFile = join(folder, "guide.md")
+
+      mkdirSync(folder, { recursive: true })
+      mkdirSync(join(dir, "node_modules"), { recursive: true })
+      writeFileSync(olderFile, "old")
+      writeFileSync(newerFile, "new")
+      writeFileSync(nestedFile, "guide")
+
+      utimesSync(olderFile, 1000, 1000)
+      utimesSync(folder, 2000, 2000)
+      utimesSync(newerFile, 3000, 3000)
+
+      const rootEntries = await listWorkspaceEntries(dir)
+      expect(rootEntries.map((e) => ({ path: e.path, kind: e.kind }))).toEqual([
+        { path: "newer.md", kind: "file" },
+        { path: "older.md", kind: "file" },
+        { path: "docs", kind: "folder" },
+      ])
+
+      const subEntries = await listWorkspaceEntries(dir, "docs")
+      expect(subEntries.map((e) => ({ path: e.path, kind: e.kind }))).toEqual([
+        { path: "docs/guide.md", kind: "file" },
+      ])
+
+      expect(await listWorkspaceEntries(dir, "../outside")).toEqual([])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -4,6 +4,7 @@ import { HARNESS_COMMAND_TYPES, HARNESS_EVENT_TYPES } from "../../../../contract
 import type { ApprovalMode } from "../../../../contracts/permissions"
 import type { SessionHistoryTurn } from "../../../../contracts/session-history"
 import type { TodoItem } from "../../../../contracts/todos"
+import { DESKTOP_MESSAGES } from "../../constants"
 import { toast } from "../app/toast.store"
 import { createAppStore } from "../create-store"
 
@@ -17,12 +18,9 @@ const CHAT_ACTIONS = {
   QUEUE_EDIT: "chat/queueEdit",
   QUEUE_DELETE: "chat/queueDelete",
   QUEUE_SEND_NOW: "chat/queueSendNow",
-  INIT_QC_MOCK: "chat/initQcMock",
   CLEAR_SESSION: "chat/clearSession",
   RESET: "chat/reset",
 } as const
-
-export const QC_MOCK_SESSION_ID = "qc-mock-session"
 
 export interface QueuedPromptItem {
   requestId: string
@@ -35,8 +33,8 @@ export interface QueuedPromptItem {
   images?: PromptImageAttachment[]
 }
 
-export function canManageQueuedPrompt(sessionId: string, item: QueuedPromptItem): boolean {
-  return sessionId === QC_MOCK_SESSION_ID || Boolean(item.model && item.approvalMode)
+export function canManageQueuedPrompt(item: QueuedPromptItem): boolean {
+  return Boolean(item.model && item.approvalMode)
 }
 
 type PromptSubmission = {
@@ -48,6 +46,14 @@ type PromptSubmission = {
   workspacePath?: string
   approvalMode: ApprovalMode
   images?: PromptImageAttachment[]
+}
+
+export interface LiveToolCall {
+  callId: string
+  name: string
+  status: "pending" | "done" | "error"
+  detail?: string
+  output?: string
 }
 
 export interface TurnState {
@@ -63,6 +69,7 @@ export interface TurnState {
   question: { id: string; prompt: string; choices?: string[] } | null
   todos: TodoItem[]
   toolStatus: string | null
+  toolCalls?: LiveToolCall[]
 }
 
 export type RetiredTurnExtras = Pick<TurnState, "warnings" | "todos">
@@ -113,7 +120,6 @@ interface ChatStoreState {
     deleteQueuedPrompt: (sessionId: string, requestId: string) => void
     respondToPermission: (sessionId: string, requestId: string, permissionId: string, decision: "allow" | "deny") => void
     respondToQuestion: (sessionId: string, requestId: string, questionId: string, answer: string) => void
-    initQcMockSession: () => void
     clearSessionRuntime: (sessionId: string) => void
     reset: () => void
   }
@@ -195,34 +201,8 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
     }, remaining)
   }
 
-  const startQcPrompt = (item: QueuedPromptItem, message: string) => {
-    set((state) => {
-      const currentTurn = state.turns[QC_MOCK_SESSION_ID]
-      const prevPending = state.pendingHistoryTurns[QC_MOCK_SESSION_ID] ?? []
-      const nextPending =
-        currentTurn && !prevPending.some((t) => t.requestId === currentTurn.requestId)
-          ? [...prevPending, currentTurn]
-          : prevPending
-      return {
-        pendingHistoryTurns: {
-          ...state.pendingHistoryTurns,
-          [QC_MOCK_SESSION_ID]: nextPending,
-        },
-        turns: {
-          ...state.turns,
-          [QC_MOCK_SESSION_ID]: {
-            ...newTurn({ ...item, sessionId: QC_MOCK_SESSION_ID }),
-            assistantText: `[QC Mock] ${message}: "${item.prompt}"`,
-            toolStatus: "Simulating streaming response…",
-          },
-        },
-      }
-    }, false, CHAT_ACTIONS.INIT_QC_MOCK)
-  }
-
   const readHistory = async (sessionId: string): Promise<SessionHistoryTurn[] | null> => {
     if (
-      sessionId === QC_MOCK_SESSION_ID ||
       deletedSessions.has(sessionId) ||
       typeof window === "undefined" ||
       typeof window.desktop?.listSessionHistory !== "function"
@@ -306,7 +286,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
 
   const handleEvent = (event: HarnessEvent) => {
     if (event.type === HARNESS_EVENT_TYPES.PONG || event.type === HARNESS_EVENT_TYPES.HARNESS_READY) return
-    if ("sessionId" in event && (event.sessionId === QC_MOCK_SESSION_ID || deletedSessions.has(event.sessionId))) return
+    if ("sessionId" in event && deletedSessions.has(event.sessionId)) return
     if (event.type !== HARNESS_EVENT_TYPES.ASSISTANT_DELTA) {
       flushPendingDeltas()
     }
@@ -315,32 +295,28 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
         // A streaming turn shows the loss on itself, prompts queued behind a finished turn need a toast
         const current = get()
         const unseenLost = Object.entries(current.queuedPrompts)
-          .filter(([sessionId]) => sessionId !== QC_MOCK_SESSION_ID && !current.turns[sessionId]?.isStreaming)
+          .filter(([sessionId]) => !current.turns[sessionId]?.isStreaming)
           .reduce((count, [, queue]) => count + queue.length, 0)
         const lost = unseenLost + pendingSubmissions.size
         pendingSubmissions.clear()
         cancelRequested.clear()
-        if (lost > 0) toast.error(`The harness stopped. ${lost} waiting prompt(s) were lost.`)
+        if (lost > 0) toast.error(DESKTOP_MESSAGES.CHAT.HARNESS_LOST_PROMPTS(lost))
         set(
           (state) => {
             const turns: Record<string, TurnState> = {}
             for (const [sessionId, turn] of Object.entries(state.turns)) {
-              turns[sessionId] = sessionId !== QC_MOCK_SESSION_ID && turn.isStreaming
+              turns[sessionId] = turn.isStreaming
                 ? {
                     ...turn,
                     isStreaming: false,
-                    error: "The harness stopped. Prompts that were waiting were lost.",
+                    error: DESKTOP_MESSAGES.CHAT.HARNESS_TURN_INTERRUPTED,
                     permission: null,
                     question: null,
                     toolStatus: null,
                   }
                 : turn
             }
-            const queuedPrompts: ChatStoreState["queuedPrompts"] = {}
-            if (state.queuedPrompts[QC_MOCK_SESSION_ID]) {
-              queuedPrompts[QC_MOCK_SESSION_ID] = state.queuedPrompts[QC_MOCK_SESSION_ID]
-            }
-            return { turns, queuedPrompts }
+            return { turns, queuedPrompts: {} }
           },
           false,
           event.type,
@@ -431,38 +407,12 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
           event.type,
         )
         return
-      case HARNESS_EVENT_TYPES.PERMISSION_EXPIRED:
-        set(
-          (state) => ({
-            turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
-              ...turn,
-              permission: null,
-              error: "Permission request expired. The operation was denied.",
-            })),
-          }),
-          false,
-          event.type,
-        )
-        return
       case HARNESS_EVENT_TYPES.QUESTION_REQUIRED:
         set(
           (state) => ({
             turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
               ...turn,
               question: { id: event.questionRequestId, prompt: event.prompt, choices: event.choices },
-            })),
-          }),
-          false,
-          event.type,
-        )
-        return
-      case HARNESS_EVENT_TYPES.QUESTION_EXPIRED:
-        set(
-          (state) => ({
-            turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
-              ...turn,
-              question: null,
-              error: "The question timed out. The agent can continue without an answer.",
             })),
           }),
           false,
@@ -484,10 +434,25 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
       case HARNESS_EVENT_TYPES.TOOL_STARTED:
         set(
           (state) => ({
-            turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
-              ...turn,
-              toolStatus: `Running ${event.toolName}…`,
-            })),
+            turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => {
+              const prevCalls = turn.toolCalls ?? []
+              const hasCall = prevCalls.some((c) => c.callId === event.toolCallId)
+              return {
+                ...turn,
+                toolStatus: event.detail ? `Running ${event.toolName}: ${event.detail}` : `Running ${event.toolName}…`,
+                toolCalls: hasCall
+                  ? prevCalls
+                  : [
+                      ...prevCalls,
+                      {
+                        callId: event.toolCallId,
+                        name: event.toolName,
+                        status: "pending",
+                        ...(event.detail ? { detail: event.detail } : {}),
+                      },
+                    ],
+              }
+            }),
           }),
           false,
           event.type,
@@ -499,6 +464,11 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
             turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
               ...turn,
               toolStatus: null,
+              toolCalls: (turn.toolCalls ?? []).map((c) =>
+                c.callId === event.toolCallId
+                  ? { ...c, status: "done", ...(event.output ? { output: event.output } : {}) }
+                  : c,
+              ),
             })),
           }),
           false,
@@ -511,6 +481,9 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
             turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
               ...turn,
               toolStatus: `${event.toolName} failed: ${event.message}`,
+              toolCalls: (turn.toolCalls ?? []).map((c) =>
+                c.callId === event.toolCallId ? { ...c, status: "error", output: event.message } : c,
+              ),
             })),
           }),
           false,
@@ -599,10 +572,9 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
         if (deletedSessions.has(sessionId)) return
         const item = { ...submission, requestId: crypto.randomUUID() }
         if (
-          sessionId !== QC_MOCK_SESSION_ID &&
           !SubmitPromptCommandSchema.safeParse({ type: HARNESS_COMMAND_TYPES.CHAT_SUBMIT, sessionId, ...item }).success
         ) {
-          toast.error("The prompt or its settings are invalid.")
+          toast.error(DESKTOP_MESSAGES.CHAT.INVALID_PROMPT_SETTINGS)
           return
         }
         if (isBusy(sessionId)) {
@@ -618,25 +590,11 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
           )
           return
         }
-        if (sessionId === QC_MOCK_SESSION_ID) {
-          startQcPrompt(item, "Started streaming response for")
-          return
-        }
         dispatchToHarness({ ...item, sessionId })
       },
 
       stopGeneration: (sessionId) => {
         const turn = get().turns[sessionId]
-        if (sessionId === QC_MOCK_SESSION_ID) {
-          if (!turn?.isStreaming) return
-          set((state) => ({
-            turns: {
-              ...state.turns,
-              [sessionId]: { ...turn, isStreaming: false, permission: null, question: null, toolStatus: null },
-            },
-          }), false, CHAT_ACTIONS.STOP_GENERATION)
-          return
-        }
         if (!isBusy(sessionId) || cancelRequested.has(sessionId)) return
         cancelRequested.add(sessionId)
         if (turn?.isStreaming) cancelHarnessTurn(sessionId)
@@ -647,13 +605,6 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
         const target = queue.find((item) => item.requestId === requestId)
         if (!target) return
         const remaining = queue.filter((item) => item.requestId !== requestId)
-        if (sessionId === QC_MOCK_SESSION_ID) {
-          set((state) => ({
-            queuedPrompts: { ...state.queuedPrompts, [sessionId]: remaining },
-          }), false, CHAT_ACTIONS.QUEUE_SEND_NOW)
-          startQcPrompt(target, "Sent queued message immediately")
-          return
-        }
         if (!target.model || !target.approvalMode) return
         set((state) => ({
           queuedPrompts: { ...state.queuedPrompts, [sessionId]: [target, ...remaining] },
@@ -665,8 +616,8 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
       editQueuedPrompt: (sessionId, requestId, nextPrompt) => {
         const trimmed = nextPrompt.trim()
         if (!trimmed) return
-        if (sessionId !== QC_MOCK_SESSION_ID && !SubmitPromptCommandSchema.shape.prompt.safeParse(trimmed).success) {
-          toast.error("The prompt is too long.")
+        if (!SubmitPromptCommandSchema.shape.prompt.safeParse(trimmed).success) {
+          toast.error(DESKTOP_MESSAGES.CHAT.PROMPT_TOO_LONG)
           return
         }
         set(
@@ -674,7 +625,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
             queuedPrompts: {
               ...state.queuedPrompts,
               [sessionId]: (state.queuedPrompts[sessionId] ?? []).map((item) =>
-                item.requestId === requestId && canManageQueuedPrompt(sessionId, item)
+                item.requestId === requestId && canManageQueuedPrompt(item)
                   ? { ...item, prompt: trimmed } : item,
               ),
             },
@@ -690,7 +641,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
             queuedPrompts: {
               ...state.queuedPrompts,
               [sessionId]: (state.queuedPrompts[sessionId] ?? []).filter(
-                (item) => item.requestId !== requestId || !canManageQueuedPrompt(sessionId, item),
+                (item) => item.requestId !== requestId || !canManageQueuedPrompt(item),
               ),
             },
           }),
@@ -700,9 +651,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
       },
 
       respondToPermission: (sessionId, requestId, permissionId, decision) => {
-        if (sessionId !== QC_MOCK_SESSION_ID) {
-          window.desktop.respondToPermission(permissionId, decision)
-        }
+        window.desktop.respondToPermission(permissionId, decision)
         set(
           (state) => ({
             turns: updateMatchingTurn(state.turns, sessionId, requestId, (turn) => ({
@@ -722,31 +671,18 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
       },
 
       respondToQuestion: (sessionId, requestId, questionId, answer) => {
-        if (sessionId !== QC_MOCK_SESSION_ID) {
-          window.desktop.respondToQuestion(questionId, answer)
-        }
+        window.desktop.respondToQuestion(questionId, answer)
         set(
           (state) => ({
             turns: updateMatchingTurn(state.turns, sessionId, requestId, (turn) => ({
               ...turn,
               question: null,
-              assistantText:
-                sessionId === QC_MOCK_SESSION_ID
-                  ? `${turn.assistantText}\n\n✓ Selected answer: ${answer}`
-                  : turn.assistantText,
             })),
             pendingHistoryTurns: {
               ...state.pendingHistoryTurns,
               [sessionId]: (state.pendingHistoryTurns[sessionId] ?? []).map((turn) =>
                 turn.requestId === requestId
-                  ? {
-                      ...turn,
-                      question: null,
-                      assistantText:
-                        sessionId === QC_MOCK_SESSION_ID
-                          ? `${turn.assistantText ? `${turn.assistantText}\n\n` : ""}✓ Selected answer: ${answer}`
-                          : turn.assistantText,
-                    }
+                  ? { ...turn, question: null }
                   : turn,
               ),
             },
@@ -756,128 +692,8 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
         )
       },
 
-      initQcMockSession: () => {
-        set(
-          (state) => ({
-            history: {
-              ...state.history,
-              [QC_MOCK_SESSION_ID]: state.history[QC_MOCK_SESSION_ID] ?? [
-                {
-                  sessionId: QC_MOCK_SESSION_ID,
-                  requestId: "qc-mock-history-1",
-                  userSeq: 1,
-                  assistantSeq: 2,
-                  state: "completed",
-                  workspacePath: "C:\\Users\\demo\\auth-service",
-                  prompt:
-                    "Implement a complete user authentication flow with email/password login, registration, password reset, and email verification. Use JWT tokens for session management and bcrypt for password hashing.",
-                  assistantText: [
-                    "### Authentication Plan",
-                    "",
-                    "Cấu hình hiện nằm trong **`src/config.ts`** và tài liệu chi tiết tại [file docs](abcd.docx):",
-                    "",
-                    "- `JWT_SECRET`: khóa ký token bắt buộc trong môi trường production.",
-                    "- `ACCESS_TOKEN_TTL`: thời gian sống token, mặc định `15m`.",
-                    "- `BCRYPT_ROUNDS`: độ phức tạp hash mật khẩu, mặc định `12`.",
-                    "",
-                    "Ví dụ chạy thử nhanh:",
-                    "",
-                    "```sh",
-                    "NODE_ENV=development JWT_SECRET=dev-secret PORT=8080 npm start",
-                    "```",
-                    "",
-                    "| Biến | Dev | Production |",
-                    "|---|---|---|",
-                    "| `NODE_ENV` | `development` | `production` |",
-                    "| `JWT_SECRET` | Secret cục bộ | Secret quản lý qua Vault |",
-                    "| `PORT` | `3000` | `8080` |",
-                    "",
-                    "> Lưu ý: Luôn ưu tiên lưu refresh token ở `HttpOnly` cookie để tránh XSS.",
-                  ].join("\n"),
-                  toolCalls: [
-                    { callId: "qc-tool-1", name: "read src/config.ts", status: "done" },
-                    { callId: "qc-tool-2", name: "grep JWT_SECRET", status: "done" },
-                    { callId: "qc-tool-3", name: "edit src/auth/service.ts", status: "done" },
-                    { callId: "qc-tool-4", name: "shell npm test", status: "error" },
-                  ],
-                  media: [
-                    {
-                      kind: "file",
-                      name: "Authentication Spec (abcd.docx)",
-                      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                      bytes: 24576,
-                      path: "C:\\temp\\abcd.docx",
-                    },
-                  ],
-                  errorMessage: null,
-                  updatedAt: Date.now(),
-                },
-              ],
-            },
-            turns: {
-              ...state.turns,
-              [QC_MOCK_SESSION_ID]: state.turns[QC_MOCK_SESSION_ID] ?? {
-                requestId: "qc-mock-request-1",
-                sessionId: QC_MOCK_SESSION_ID,
-                prompt: "Run auth integration tests and verify session storage preferences.",
-                assistantText: "",
-                isStreaming: true,
-                error: null,
-                warnings: ["Context usage is at 78% of the model window."],
-                permission: {
-                  id: "qc-mock-perm-1",
-                  tool: "shell",
-                  action: "run command",
-                  resource: "npm run test:integration -- --filter=auth",
-                  reason: "Run authentication integration test suite to verify token refresh behavior.",
-                },
-                question: {
-                  id: "qc-mock-question-1",
-                  prompt:
-                    "Session storage strategy\nI need to know your preference for storing JWT tokens on the client side. This affects security vs. convenience tradeoffs.",
-                  choices: [
-                    "HttpOnly Cookies (Recommended)\nMost secure. Tokens stored in httpOnly cookies, immune to XSS attacks. Works well for web apps but requires CORS setup.",
-                    "LocalStorage\nEasier implementation, accessible from JavaScript. Vulnerable to XSS attacks but suitable for internal tools with trusted code.",
-                    "Memory Only (SPA)\nTokens stored in memory, lost on refresh. Highest security but requires refresh token flow and persistence strategy.",
-                  ],
-                },
-                todos: [
-                  { id: "qc-todo-1", content: "Create user model with password hashing", status: "completed", priority: "high" },
-                  { id: "qc-todo-2", content: "Implement JWT token generation and validation", status: "in_progress", priority: "high" },
-                  { id: "qc-todo-3", content: "Add rate limiting headers to login endpoint", status: "pending", priority: "medium" },
-                ],
-                toolStatus: "Read 5 files, waiting for permission…",
-              },
-            },
-            queuedPrompts: {
-              ...state.queuedPrompts,
-              [QC_MOCK_SESSION_ID]: state.queuedPrompts[QC_MOCK_SESSION_ID] ?? [
-                {
-                  requestId: "qc-q-1",
-                  prompt: "Verify token expiration handling in middleware and write unit test",
-                },
-                {
-                  requestId: "qc-q-2",
-                  prompt: "Add rate limiting headers to the login endpoint response",
-                },
-                {
-                  requestId: "qc-q-3",
-                  prompt: "Audit refresh token rotation on concurrent API calls",
-                },
-                {
-                  requestId: "qc-q-4",
-                  prompt: "Document auth error codes in API reference",
-                },
-              ],
-            },
-          }),
-          false,
-          CHAT_ACTIONS.INIT_QC_MOCK,
-        )
-      },
-
       clearSessionRuntime: (sessionId) => {
-        if (sessionId !== QC_MOCK_SESSION_ID) deletedSessions.add(sessionId)
+        deletedSessions.add(sessionId)
         loadTokens.delete(sessionId)
         pendingSubmissions.delete(sessionId)
         cancelRequested.delete(sessionId)
@@ -885,9 +701,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
           activeHistorySessionId = null
           selectionVersion += 1
         }
-        if (sessionId !== QC_MOCK_SESSION_ID) {
-          window.desktop.sendHarnessCommand({ type: HARNESS_COMMAND_TYPES.SESSION_DELETE, sessionId })
-        }
+        window.desktop.sendHarnessCommand({ type: HARNESS_COMMAND_TYPES.SESSION_DELETE, sessionId })
         set(
           (state) => {
             const nextHistory = { ...state.history }

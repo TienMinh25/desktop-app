@@ -1,7 +1,8 @@
 import { lstat, realpath } from "node:fs/promises"
-import { extname, isAbsolute, posix, win32 } from "node:path"
+import { extname, isAbsolute, join, posix, win32 } from "node:path"
 import type { OpenMediaPathResult } from "../../contracts/session-history"
 import type { Db } from "../../infrastructure/db/sqlite"
+import { searchWorkspaceFiles } from "./workspace-files"
 
 export const MEDIA_PROTOCOL_SCHEME = "ccodex-media"
 
@@ -151,6 +152,48 @@ export function resolveLocalFilePath(
   return null
 }
 
+async function findRelativeFileInWorkspace(rawTarget: unknown, workspacePath: unknown): Promise<string | null> {
+  if (typeof rawTarget !== "string" || typeof workspacePath !== "string") return null
+  const ws = workspacePath.trim()
+  const trimmed = rawTarget.trim().replace(LINE_FRAGMENT_SUFFIX, "")
+  if (!ws || !trimmed || /^file:\/\//i.test(trimmed) || WINDOWS_DRIVE_PATH.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) {
+    return null
+  }
+  const normalized = trimmed.replaceAll("\\", "/").replace(/^\.\//, "")
+  const targetName = normalized.split("/").filter(Boolean).at(-1)
+  if (!targetName) return null
+
+  const matches = await searchWorkspaceFiles(ws, targetName, 10)
+  const exact = matches.find((m) => {
+    const rel = m.path.replaceAll("\\", "/").toLowerCase()
+    const targetLower = normalized.toLowerCase()
+    return rel === targetLower || rel.endsWith(`/${targetLower}`) || m.name.toLowerCase() === targetLower
+  })
+  return exact ? join(ws, exact.path) : null
+}
+
+async function openResolvedTarget(
+  resolved: string,
+  openPath: (targetPath: string) => Promise<string>,
+  showItemInFolder: (targetPath: string) => void,
+): Promise<OpenLocalFileResult> {
+  const canonical = await realpath(resolved)
+  if (!(await lstat(canonical)).isFile()) {
+    return { ok: false, error: "not-allowed" }
+  }
+  const isAllowlisted =
+    ALLOWED_LOCAL_FILE_EXTENSIONS.has(extname(resolved).toLowerCase()) &&
+    ALLOWED_LOCAL_FILE_EXTENSIONS.has(extname(canonical).toLowerCase())
+  if (!isAllowlisted) {
+    showItemInFolder(canonical)
+    return { ok: true, revealed: true }
+  }
+  const opened = await openPath(canonical).then((error) => !error, () => false)
+  if (opened) return { ok: true }
+  await lstat(canonical)
+  return { ok: false, error: "not-allowed" }
+}
+
 export async function openLocalFilePath(
   rawTarget: unknown,
   workspacePath: unknown,
@@ -160,23 +203,21 @@ export async function openLocalFilePath(
   const resolved = resolveLocalFilePath(rawTarget, workspacePath)
   if (!resolved) return { ok: false, error: "not-allowed" }
   try {
-    const canonical = await realpath(resolved)
-    if (!(await lstat(canonical)).isFile()) {
-      return { ok: false, error: "not-allowed" }
-    }
-    const isAllowlisted =
-      ALLOWED_LOCAL_FILE_EXTENSIONS.has(extname(resolved).toLowerCase()) &&
-      ALLOWED_LOCAL_FILE_EXTENSIONS.has(extname(canonical).toLowerCase())
-    if (!isAllowlisted) {
-      showItemInFolder(canonical)
-      return { ok: true, revealed: true }
-    }
-    const opened = await openPath(canonical).then(error => !error, () => false)
-    if (opened) return { ok: true }
-    await lstat(canonical)
-    return { ok: false, error: "not-allowed" }
+    return await openResolvedTarget(resolved, openPath, showItemInFolder)
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code
-    return { ok: false, error: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "not-allowed" }
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      const fallback = await findRelativeFileInWorkspace(rawTarget, workspacePath)
+      if (fallback) {
+        try {
+          return await openResolvedTarget(fallback, openPath, showItemInFolder)
+        } catch (fallbackErr) {
+          const fallbackCode = (fallbackErr as NodeJS.ErrnoException | null)?.code
+          return { ok: false, error: fallbackCode === "ENOENT" || fallbackCode === "ENOTDIR" ? "missing" : "not-allowed" }
+        }
+      }
+      return { ok: false, error: "missing" }
+    }
+    return { ok: false, error: "not-allowed" }
   }
 }

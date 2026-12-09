@@ -1,4 +1,5 @@
 import type { McpConnectorItem } from "../../../../../../../contracts/mcp-registry"
+import { CheckIcon, PlusIcon } from "../../../../../assets/icons"
 import styles from "../CustomizePanel.module.scss"
 import { ConnectorIcon, VerifiedBadge } from "./ConnectorIcon"
 
@@ -35,26 +36,7 @@ export function ConnectorCard({
           onToggleConnect(item)
         }}
       >
-        {isAdded ? (
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M3.5 8.5l3 3 6-6.5"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        ) : (
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M8 3.2v9.6M3.2 8h9.6"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-            />
-          </svg>
-        )}
+        {isAdded ? <CheckIcon size={13} /> : <PlusIcon size={13} />}
       </button>
     </div>
   )

@@ -1,15 +1,16 @@
+import type { PromptImageAttachment } from "../../../../contracts/commands"
 import type { ModelCatalogEntry } from "../../../../contracts/model-catalog"
 import type { ApprovalMode } from "../../../../contracts/permissions"
 import {
   DEFAULT_EFFORT,
-  STORAGE_KEYS,
+  DESKTOP_MESSAGES,
   WORKSPACE_CONFIG,
   type ReasoningEffort,
 } from "../../constants"
 import { formatGeneralErrorMessage } from "../../utils/error-message"
 import { createPersistedAppStore } from "../create-store"
 
-export const MODEL_CATALOG_ERROR_MESSAGE = "Could not load the model list"
+export const MODEL_CATALOG_ERROR_MESSAGE = DESKTOP_MESSAGES.MODELS.CATALOG_LOAD_FAILED
 
 const PROMPT_SETTINGS_ACTIONS = {
   SET_MODEL: "promptSettings/setModel",
@@ -18,16 +19,62 @@ const PROMPT_SETTINGS_ACTIONS = {
   SET_SKIP_FULL_ACCESS_WARNING: "promptSettings/setSkipFullAccessWarning",
   SELECT_FOLDER: "promptSettings/selectFolder",
   CLEAR_FOLDER: "promptSettings/clearFolder",
-  RESTORE_SESSION_FOLDER: "promptSettings/restoreSessionFolder",
-  DELETE_SESSION_FOLDER: "promptSettings/deleteSessionFolder",
-  LOAD_CATALOG: "promptSettings/loadCatalog",
-  LOAD_CATALOG_SUCCESS: "promptSettings/loadCatalogSuccess",
-  LOAD_CATALOG_FAILED: "promptSettings/loadCatalogFailed",
+  OPEN_DRAFT: "promptSettings/openDraft",
+  UPDATE_DRAFT: "promptSettings/updateDraft",
+  CLEAR_DRAFT: "promptSettings/clearDraft",
+  PROMOTE_DRAFT: "promptSettings/promoteDraft",
+  LOAD_SESSION: "promptSettings/loadSession",
+  UPDATE_SESSION: "promptSettings/updateSession",
+  CLEAR_SESSION: "promptSettings/clearSession",
+  CATALOG_LOADING: "promptSettings/catalogLoading",
+  CATALOG_LOADED: "promptSettings/catalogLoaded",
+  CATALOG_FAILED: "promptSettings/catalogFailed",
+  RESET: "promptSettings/reset",
 } as const
 
 export interface FolderItem {
   name: string
   path: string
+}
+
+export type PromptSegment =
+  | { type: "text"; text: string }
+  | { type: "file"; path: string; name: string }
+
+export interface ProjectDraft {
+  promptText: string
+  images: PromptImageAttachment[]
+  segments?: PromptSegment[]
+  model: string
+  effort: ReasoningEffort
+  approvalMode: ApprovalMode
+  folder: FolderItem | null
+}
+
+export interface SessionSettings {
+  promptText: string
+  images: PromptImageAttachment[]
+  segments?: PromptSegment[]
+  model: string
+  effort: ReasoningEffort
+  approvalMode: ApprovalMode
+  folder: FolderItem | null
+}
+
+export function getDefaultModelName(models: readonly ModelCatalogEntry[]): string {
+  return models[0]?.modelName ?? ""
+}
+
+function createDefaultDraft(models: readonly ModelCatalogEntry[]): ProjectDraft {
+  return {
+    promptText: "",
+    images: [],
+    segments: [],
+    model: getDefaultModelName(models),
+    effort: DEFAULT_EFFORT,
+    approvalMode: "manual",
+    folder: null,
+  }
 }
 
 export function getPromptSendBlockedReason(state: {
@@ -37,8 +84,8 @@ export function getPromptSendBlockedReason(state: {
   selectedModel: string
 }): string | null {
   if (state.catalogError) return MODEL_CATALOG_ERROR_MESSAGE
-  if (state.isCatalogLoading && state.models.length === 0) return "Loading the model list"
-  if (state.models.length === 0 || !state.selectedModel) return "No model available"
+  if (state.isCatalogLoading && state.models.length === 0) return DESKTOP_MESSAGES.MODELS.CATALOG_LOADING
+  if (state.models.length === 0 || !state.selectedModel) return DESKTOP_MESSAGES.MODELS.NO_MODEL_AVAILABLE
   return null
 }
 
@@ -52,7 +99,8 @@ interface PromptSettingsState {
   skipFullAccessWarning: boolean
   selectedFolder: FolderItem | null
   recentFolders: FolderItem[]
-  sessionFolders: Record<string, FolderItem>
+  drafts: Record<string, ProjectDraft>
+  sessionSettings: Record<string, SessionSettings>
 
   actions: {
     loadModelCatalog: () => Promise<void>
@@ -60,45 +108,22 @@ interface PromptSettingsState {
     setSelectedEffort: (effort: ReasoningEffort) => void
     setApprovalMode: (mode: ApprovalMode) => void
     setSkipFullAccessWarning: (skip: boolean) => void
-    selectFolder: (folder: FolderItem, sessionId?: string | null) => void
-    clearSelectedFolder: (sessionId?: string | null) => void
-    bindFolderToSession: (sessionId: string) => void
-    restoreFolderForSession: (sessionId: string, fallbackWorkspacePath?: string | null) => void
-    removeSessionFolder: (sessionId: string) => void
-  }
-}
-
-function folderFromPath(workspacePath: string): FolderItem {
-  const trimmed = workspacePath.trim().replace(/[\\/]+$/, "")
-  const parts = trimmed.split(/[\\/]/).filter(Boolean)
-  return {
-    name: parts[parts.length - 1] ?? trimmed,
-    path: trimmed,
-  }
-}
-
-function loadLegacyRecentFolders(): FolderItem[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.RECENT_FOLDERS)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (item): item is FolderItem =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as FolderItem).name === "string" &&
-        typeof (item as FolderItem).path === "string" &&
-        (item as FolderItem).path !== "Local",
-    )
-  } catch {
-    return []
+    selectFolder: (folder: FolderItem) => void
+    clearSelectedFolder: () => void
+    openProjectDraft: (projectId: string) => void
+    updateProjectDraft: (projectId: string, patch: Partial<ProjectDraft>) => void
+    clearProjectDraft: (projectId: string) => void
+    promoteDraftToSession: (projectId: string, sessionId: string) => void
+    loadSessionSettings: (sessionId: string) => void
+    updateSessionSettings: (sessionId: string, patch: Partial<SessionSettings>) => void
+    clearSessionSettings: (sessionId: string) => void
+    reset: () => void
   }
 }
 
 type PersistedPromptSettings = Pick<
   PromptSettingsState,
-  "selectedModel" | "selectedEffort" | "approvalMode" | "skipFullAccessWarning" | "selectedFolder" | "recentFolders" | "sessionFolders"
+  "selectedModel" | "selectedEffort" | "approvalMode" | "skipFullAccessWarning" | "selectedFolder" | "recentFolders"
 >
 
 export const usePromptSettingsStore = createPersistedAppStore<
@@ -106,155 +131,227 @@ export const usePromptSettingsStore = createPersistedAppStore<
   PersistedPromptSettings
 >(
   "PromptSettingsStore",
-  (set) => {
-    let catalogLoadInFlight: Promise<void> | null = null
+  (set, get) => ({
+    models: [],
+    isCatalogLoading: false,
+    catalogError: null,
+    // Empty until the catalog loads, sending is blocked meanwhile
+    selectedModel: "",
+    selectedEffort: DEFAULT_EFFORT,
+    approvalMode: "manual",
+    skipFullAccessWarning: false,
+    selectedFolder: null,
+    recentFolders: [],
+    drafts: {},
+    sessionSettings: {},
 
-    return {
-      models: [],
-      isCatalogLoading: false,
-      catalogError: null,
-      selectedModel: "",
-      selectedEffort: DEFAULT_EFFORT,
-      approvalMode: "manual",
-      skipFullAccessWarning: false,
-      selectedFolder: null,
-      recentFolders: loadLegacyRecentFolders(),
-      sessionFolders: {},
-
-      actions: {
-        loadModelCatalog: () => {
-          if (catalogLoadInFlight) return catalogLoadInFlight
-          set({ isCatalogLoading: true, catalogError: null }, false, PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG)
-          const run = (async () => {
-            try {
-              const result = await window.desktop.listModelCatalog()
-              if (result.error !== null) {
-                set(
-                  { models: [], isCatalogLoading: false, catalogError: result.error },
-                  false,
-                  PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG_FAILED,
-                )
-                return
-              }
-              set(
-                (state) => {
-                  const hasSelected = result.models.some((model) => model.modelName === state.selectedModel)
-                  return {
-                    models: result.models,
-                    selectedModel: hasSelected ? state.selectedModel : (result.models[0]?.modelName ?? ""),
-                    isCatalogLoading: false,
-                    catalogError: null,
-                  }
-                },
-                false,
-                PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG_SUCCESS,
-              )
-            } catch (cause) {
-              set(
-                {
-                  models: [],
-                  isCatalogLoading: false,
-                  catalogError: formatGeneralErrorMessage(cause, MODEL_CATALOG_ERROR_MESSAGE),
-                },
-                false,
-                PROMPT_SETTINGS_ACTIONS.LOAD_CATALOG_FAILED,
-              )
-            }
-          })().finally(() => { catalogLoadInFlight = null })
-          catalogLoadInFlight = run
-          return run
-        },
-
-        setSelectedModel: (selectedModel) =>
-          set({ selectedModel }, false, PROMPT_SETTINGS_ACTIONS.SET_MODEL),
-        setSelectedEffort: (selectedEffort) =>
-          set({ selectedEffort }, false, PROMPT_SETTINGS_ACTIONS.SET_EFFORT),
-        setApprovalMode: (approvalMode) =>
-          set({ approvalMode }, false, PROMPT_SETTINGS_ACTIONS.SET_APPROVAL_MODE),
-        setSkipFullAccessWarning: (skipFullAccessWarning) =>
-          set({ skipFullAccessWarning }, false, PROMPT_SETTINGS_ACTIONS.SET_SKIP_FULL_ACCESS_WARNING),
-
-        selectFolder: (folder, sessionId) =>
+    actions: {
+      loadModelCatalog: async () => {
+        if (get().isCatalogLoading) return
+        set({ isCatalogLoading: true, catalogError: null }, false, PROMPT_SETTINGS_ACTIONS.CATALOG_LOADING)
+        try {
+          const result = await window.desktop.listModelCatalog()
+          if (result.error !== null) {
+            set({ models: [], isCatalogLoading: false, catalogError: result.error }, false, PROMPT_SETTINGS_ACTIONS.CATALOG_FAILED)
+            return
+          }
+          const hasSelected = result.models.some((model) => model.modelName === get().selectedModel)
+          const defaultModel = getDefaultModelName(result.models)
           set(
             (state) => {
-              const filtered = state.recentFolders.filter((item) => item.path !== folder.path)
+              const updatedDrafts: Record<string, ProjectDraft> = {}
+              for (const [pid, draft] of Object.entries(state.drafts)) {
+                const draftModelValid = result.models.some((m) => m.modelName === draft.model)
+                updatedDrafts[pid] = draftModelValid ? draft : { ...draft, model: defaultModel }
+              }
               return {
-                selectedFolder: folder,
-                recentFolders: [folder, ...filtered].slice(0, WORKSPACE_CONFIG.MAX_RECENT_FOLDERS),
-                ...(sessionId
-                  ? { sessionFolders: { ...state.sessionFolders, [sessionId]: folder } }
-                  : {}),
+                models: result.models,
+                selectedModel: hasSelected ? state.selectedModel : defaultModel,
+                drafts: updatedDrafts,
+                isCatalogLoading: false,
+                catalogError: null,
               }
             },
             false,
-            PROMPT_SETTINGS_ACTIONS.SELECT_FOLDER,
-          ),
-
-        clearSelectedFolder: (sessionId) =>
+            PROMPT_SETTINGS_ACTIONS.CATALOG_LOADED,
+          )
+        } catch (cause) {
           set(
-            (state) => {
-              if (!sessionId || !(sessionId in state.sessionFolders)) {
-                return { selectedFolder: null }
-              }
-              const nextSessionFolders = { ...state.sessionFolders }
-              delete nextSessionFolders[sessionId]
-              return { selectedFolder: null, sessionFolders: nextSessionFolders }
-            },
+            { models: [], isCatalogLoading: false, catalogError: formatGeneralErrorMessage(cause, MODEL_CATALOG_ERROR_MESSAGE) },
             false,
-            PROMPT_SETTINGS_ACTIONS.CLEAR_FOLDER,
-          ),
-
-        bindFolderToSession: (sessionId) =>
-          set(
-            (state) => {
-              if (!state.selectedFolder) return state
-              return {
-                sessionFolders: { ...state.sessionFolders, [sessionId]: state.selectedFolder },
-              }
-            },
-            false,
-            PROMPT_SETTINGS_ACTIONS.SELECT_FOLDER,
-          ),
-
-        restoreFolderForSession: (sessionId, fallbackWorkspacePath) =>
-          set(
-            (state) => {
-              const saved = state.sessionFolders[sessionId]
-              if (saved) {
-                if (state.selectedFolder?.path === saved.path) return state
-                return { selectedFolder: saved }
-              }
-              const trimmedFallback = fallbackWorkspacePath?.trim()
-              if (trimmedFallback) {
-                const derived = folderFromPath(trimmedFallback)
-                const filtered = state.recentFolders.filter((item) => item.path !== derived.path)
-                return {
-                  selectedFolder: derived,
-                  recentFolders: [derived, ...filtered].slice(0, WORKSPACE_CONFIG.MAX_RECENT_FOLDERS),
-                  sessionFolders: { ...state.sessionFolders, [sessionId]: derived },
-                }
-              }
-              return state
-            },
-            false,
-            PROMPT_SETTINGS_ACTIONS.RESTORE_SESSION_FOLDER,
-          ),
-
-        removeSessionFolder: (sessionId) =>
-          set(
-            (state) => {
-              if (!(sessionId in state.sessionFolders)) return state
-              const nextSessionFolders = { ...state.sessionFolders }
-              delete nextSessionFolders[sessionId]
-              return { sessionFolders: nextSessionFolders }
-            },
-            false,
-            PROMPT_SETTINGS_ACTIONS.DELETE_SESSION_FOLDER,
-          ),
-
+            PROMPT_SETTINGS_ACTIONS.CATALOG_FAILED,
+          )
+        }
       },
-    }
-  },
+
+      setSelectedModel: (selectedModel) =>
+        set({ selectedModel }, false, PROMPT_SETTINGS_ACTIONS.SET_MODEL),
+      setSelectedEffort: (selectedEffort) =>
+        set({ selectedEffort }, false, PROMPT_SETTINGS_ACTIONS.SET_EFFORT),
+      setApprovalMode: (approvalMode) =>
+        set({ approvalMode }, false, PROMPT_SETTINGS_ACTIONS.SET_APPROVAL_MODE),
+      setSkipFullAccessWarning: (skipFullAccessWarning) =>
+        set({ skipFullAccessWarning }, false, PROMPT_SETTINGS_ACTIONS.SET_SKIP_FULL_ACCESS_WARNING),
+
+      selectFolder: (folder) =>
+        set(
+          (state) => {
+            const filtered = state.recentFolders.filter((item) => item.path !== folder.path)
+            return {
+              selectedFolder: folder,
+              recentFolders: [folder, ...filtered].slice(0, WORKSPACE_CONFIG.MAX_RECENT_FOLDERS),
+            }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.SELECT_FOLDER,
+        ),
+
+      clearSelectedFolder: () =>
+        set({ selectedFolder: null }, false, PROMPT_SETTINGS_ACTIONS.CLEAR_FOLDER),
+
+      openProjectDraft: (projectId) =>
+        set(
+          (state) => {
+            const existing = state.drafts[projectId]
+            const draft = existing ?? createDefaultDraft(state.models)
+            return {
+              drafts: existing ? state.drafts : { ...state.drafts, [projectId]: draft },
+              selectedModel: draft.model || getDefaultModelName(state.models),
+              selectedEffort: draft.effort,
+              approvalMode: draft.approvalMode,
+              selectedFolder: draft.folder,
+            }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.OPEN_DRAFT,
+        ),
+
+      updateProjectDraft: (projectId, patch) =>
+        set(
+          (state) => {
+            const base = state.drafts[projectId] ?? createDefaultDraft(state.models)
+            return {
+              drafts: {
+                ...state.drafts,
+                [projectId]: { ...base, ...patch },
+              },
+            }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.UPDATE_DRAFT,
+        ),
+
+      clearProjectDraft: (projectId) =>
+        set(
+          (state) => {
+            if (!state.drafts[projectId]) return state
+            const next = { ...state.drafts }
+            delete next[projectId]
+            return { drafts: next }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.CLEAR_DRAFT,
+        ),
+
+      promoteDraftToSession: (projectId, sessionId) =>
+        set(
+          (state) => {
+            const draft = state.drafts[projectId]
+            const nextDrafts = { ...state.drafts }
+            delete nextDrafts[projectId]
+            const saved: SessionSettings = {
+              promptText: "",
+              images: [],
+              segments: [],
+              model: draft?.model || state.selectedModel || getDefaultModelName(state.models),
+              effort: draft?.effort ?? state.selectedEffort,
+              approvalMode: draft?.approvalMode ?? state.approvalMode,
+              folder: draft ? draft.folder : state.selectedFolder,
+            }
+            return {
+              drafts: nextDrafts,
+              sessionSettings: { ...state.sessionSettings, [sessionId]: saved },
+            }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.PROMOTE_DRAFT,
+        ),
+
+      loadSessionSettings: (sessionId) =>
+        set(
+          (state) => {
+            const saved = state.sessionSettings[sessionId]
+            if (saved) {
+              return {
+                selectedModel: saved.model || getDefaultModelName(state.models),
+                selectedEffort: saved.effort,
+                approvalMode: saved.approvalMode,
+                selectedFolder: saved.folder,
+              }
+            }
+            return {
+              selectedModel: getDefaultModelName(state.models),
+              selectedEffort: DEFAULT_EFFORT,
+              approvalMode: "manual",
+              selectedFolder: null,
+            }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.LOAD_SESSION,
+        ),
+
+      updateSessionSettings: (sessionId, patch) =>
+        set(
+          (state) => {
+            const base: SessionSettings = state.sessionSettings[sessionId] ?? {
+              promptText: "",
+              images: [],
+              segments: [],
+              model: state.selectedModel || getDefaultModelName(state.models),
+              effort: state.selectedEffort,
+              approvalMode: state.approvalMode,
+              folder: state.selectedFolder,
+            }
+            return {
+              sessionSettings: {
+                ...state.sessionSettings,
+                [sessionId]: { ...base, ...patch },
+              },
+            }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.UPDATE_SESSION,
+        ),
+
+      clearSessionSettings: (sessionId) =>
+        set(
+          (state) => {
+            if (!state.sessionSettings[sessionId]) return state
+            const next = { ...state.sessionSettings }
+            delete next[sessionId]
+            return { sessionSettings: next }
+          },
+          false,
+          PROMPT_SETTINGS_ACTIONS.CLEAR_SESSION,
+        ),
+
+      reset: () =>
+        set(
+          (state) => ({
+            selectedModel: getDefaultModelName(state.models),
+            selectedEffort: DEFAULT_EFFORT,
+            approvalMode: "manual",
+            skipFullAccessWarning: false,
+            selectedFolder: null,
+            recentFolders: [],
+            drafts: {},
+            sessionSettings: {},
+          }),
+          false,
+          PROMPT_SETTINGS_ACTIONS.RESET,
+        ),
+    },
+  }),
   {
     name: "ccodex-prompt-settings",
     partialize: (state) => ({
@@ -264,7 +361,6 @@ export const usePromptSettingsStore = createPersistedAppStore<
       skipFullAccessWarning: state.skipFullAccessWarning,
       selectedFolder: state.selectedFolder,
       recentFolders: state.recentFolders,
-      sessionFolders: state.sessionFolders,
     }),
   },
 )

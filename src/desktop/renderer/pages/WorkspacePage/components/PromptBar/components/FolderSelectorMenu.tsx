@@ -1,4 +1,5 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { CheckIcon, FolderOutlineIcon } from "../../../../../assets/icons"
 import { useClickOutside } from "../../../../../hooks/useClickOutside"
 import type { FolderItem } from "../../../../../stores"
 import styles from "../PromptBar.module.scss"
@@ -16,8 +17,21 @@ export function FolderSelectorMenu({
   onSelectFolder,
   onClearFolder,
 }: FolderSelectorMenuProps) {
+  const [homeFolder, setHomeFolder] = useState<FolderItem | null>(null)
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    let active = true
+    void window.desktop?.getHomeFolder?.().then((info) => {
+      if (active && info?.name) {
+        setHomeFolder(info)
+      }
+    }).catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   useClickOutside(containerRef, () => setIsOpen(false))
 
@@ -65,17 +79,9 @@ export function FolderSelectorMenu({
                 setIsOpen(false)
               }}
             >
-              <span>Home directory (default)</span>
+              <span>{homeFolder?.name ? `${homeFolder.name} (default)` : "Home directory (default)"}</span>
               {selectedFolder === null && (
-                <svg className={styles.folderCheckIcon} width="14" height="14" viewBox="0 0 16 16" fill="none">
-                  <path
-                    d="M3 8.5l3.2 3.2L13 5"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <CheckIcon size={14} className={styles.folderCheckIcon} />
               )}
             </button>
 
@@ -100,21 +106,7 @@ export function FolderSelectorMenu({
                   >
                     <span className={styles.folderItemName}>{folderItem.name}</span>
                     {isCurrentFolder && (
-                      <svg
-                        className={styles.folderCheckIcon}
-                        width="14"
-                        height="14"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                      >
-                        <path
-                          d="M3 8.5l3.2 3.2L13 5"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <CheckIcon size={14} className={styles.folderCheckIcon} />
                     )}
                   </button>
                 )
@@ -132,18 +124,11 @@ export function FolderSelectorMenu({
         <button
           type="button"
           className={`${styles.folderTriggerButton} ${isOpen ? styles.folderTriggerActive : ""}`}
-          title={selectedFolder?.path ?? "Using your home directory; choose a folder to change it"}
+          title={selectedFolder?.path ?? homeFolder?.path ?? "Using your home directory; choose a folder to change it"}
           onClick={() => setIsOpen((prev) => !prev)}
         >
-          <svg className={styles.folderTriggerIcon} width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M1.5 4a1 1 0 0 1 1-1h3.2l1.4 1.5H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H2.5a1 1 0 0 1-1-1V4Z"
-              stroke="currentColor"
-              strokeWidth="1.35"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span>{selectedFolder ? selectedFolder.name : "Home directory"}</span>
+          <FolderOutlineIcon size={14} className={styles.folderTriggerIcon} />
+          <span>{selectedFolder ? selectedFolder.name : (homeFolder?.name || "Home directory")}</span>
         </button>
       </div>
     </div>

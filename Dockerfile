@@ -1,8 +1,7 @@
 # ==============================================================================
-# C-CodeX Desktop Builder Image (Windows + macOS cross-build via Wine)
+# C-CodeX Desktop Windows cross-builder (amd64 + Wine) (build for windows only)
 # Usage:
-#   docker build -t ccodex-builder .
-#   docker run --rm --env-file .env -v "${PWD}/release:/app/release" ccodex-builder bun run build:win
+#   make build-win
 # ==============================================================================
 FROM electronuserland/builder:wine
 

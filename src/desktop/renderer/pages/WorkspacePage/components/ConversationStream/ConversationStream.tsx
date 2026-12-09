@@ -1,8 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import type { SessionHistoryTurn } from "../../../../../../contracts/session-history"
+import { STREAMING_DISPLAY_CONFIG } from "../../../../constants"
 import type { RetiredTurnExtras, TurnState } from "../../../../stores"
+import { CheckIcon, CopyIcon, FileIcon } from "../../../../assets/icons"
 import { ImageLightbox, type LightboxImage } from "../../../../components/ui/ImageLightbox/ImageLightbox"
 import { MarkdownRenderer } from "../../../../components/ui/MarkdownRenderer/MarkdownRenderer"
+import { Tooltip } from "../../../../components/ui/Tooltip/Tooltip"
+import { openLocalFileWithToast } from "../../../../utils/open-local-file"
 import styles from "./ConversationStream.module.scss"
 
 interface ConversationStreamProps {
@@ -68,6 +72,73 @@ function Todos({ todos }: { todos: TurnState["todos"] }) {
   )
 }
 
+function extractParentDir(filePath: string): string | null {
+  const trimmed = filePath.trim()
+  const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+  return idx > 0 ? trimmed.slice(0, idx) : null
+}
+
+function extractTurnFallbackDirs(
+  prompt: string,
+  workspacePath?: string | null,
+  toolCalls?: readonly { detail?: string }[],
+): string[] {
+  const dirs: string[] = []
+  const addDir = (dir: string | null | undefined) => {
+    if (dir && !dirs.includes(dir)) dirs.push(dir)
+  }
+
+  for (const match of prompt.matchAll(/@\[([^[\]]+)\]/g)) {
+    const filePath = match[1]
+    if (filePath) addDir(extractParentDir(filePath))
+  }
+  if (toolCalls) {
+    for (const call of toolCalls) {
+      if (call.detail) addDir(extractParentDir(call.detail))
+    }
+  }
+  addDir(workspacePath)
+  return dirs
+}
+
+function renderPromptWithFiles(prompt: string) {
+  const pattern = /@\[([^[\]]+)\]/g
+  const nodes: Array<string | { key: string; path: string; name: string }> = []
+  let lastIndex = 0
+  for (const match of prompt.matchAll(pattern)) {
+    const idx = match.index ?? 0
+    if (idx > lastIndex) {
+      nodes.push(prompt.slice(lastIndex, idx))
+    }
+    const filePath = match[1] ?? ""
+    if (filePath) {
+      const name = filePath.split(/[\\/]/).filter(Boolean).at(-1) ?? filePath
+      nodes.push({ key: `${idx}-${filePath}`, path: filePath, name })
+    }
+    lastIndex = idx + match[0].length
+  }
+  if (lastIndex < prompt.length) {
+    nodes.push(prompt.slice(lastIndex))
+  }
+  if (nodes.length === 0) return prompt
+  return nodes.map((part) =>
+    typeof part === "string" ? (
+      part
+    ) : (
+      <Tooltip key={part.key} content={part.path}>
+        <button
+          type="button"
+          className={styles.bubbleFileToken}
+          onClick={() => openLocalFileWithToast(part.path)}
+        >
+          <FileIcon className={styles.bubbleFileIcon} size={13} />
+          <span>{part.name}</span>
+        </button>
+      </Tooltip>
+    ),
+  )
+}
+
 function UserPrompt({
   prompt,
   images,
@@ -95,20 +166,7 @@ function UserPrompt({
         aria-label={copied ? "Copied" : "Copy prompt"}
         onClick={copyPrompt}
       >
-        {copied ? (
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ) : (
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
-            <path
-              d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5.5A1.5 1.5 0 0 0 4 11h1.5"
-              stroke="currentColor"
-              strokeWidth="1.3"
-            />
-          </svg>
-        )}
+        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
       </button>
       <div className={styles.msgUserContent}>
         {images && images.length > 0 && (
@@ -131,8 +189,155 @@ function UserPrompt({
             ))}
           </div>
         )}
-        <div className={styles.msgUserBubble}>{prompt}</div>
+        <div className={styles.msgUserBubble}>{renderPromptWithFiles(prompt)}</div>
       </div>
+    </div>
+  )
+}
+
+function formatToolDetail(name: string): string {
+  const normalized = name.toLowerCase()
+  switch (normalized) {
+    case "shell":
+      return "Execute terminal command"
+    case "read":
+      return "Read file contents"
+    case "write":
+      return "Create or overwrite file"
+    case "edit":
+      return "Modify file"
+    case "apply_patch":
+      return "Apply code patch"
+    case "grep":
+    case "search":
+      return "Search in workspace"
+    case "glob":
+      return "Find matching files"
+    case "webfetch":
+      return "Fetch web content"
+    case "lsp":
+      return "Query language server"
+    case "skill":
+      return "Load skill instructions"
+    case "todowrite":
+      return "Update task list"
+    case "question":
+      return "Ask clarifying question"
+    default:
+      return "Run tool"
+  }
+}
+
+function useSmoothedText(
+  targetText: string,
+  requestId?: string | null,
+  revealedLengths?: Map<string, number>,
+): string {
+  const [displayedLength, setDisplayedLength] = useState(() => {
+    if (!requestId || !revealedLengths?.has(requestId)) return targetText.length
+    return Math.min(targetText.length, revealedLengths.get(requestId) ?? targetText.length)
+  })
+  const displayedRef = useRef(displayedLength)
+  const carryRef = useRef(0)
+
+  useEffect(() => {
+    displayedRef.current = displayedLength
+    if (requestId && revealedLengths) {
+      revealedLengths.set(requestId, displayedLength)
+    }
+  }, [displayedLength, requestId, revealedLengths])
+
+  useEffect(() => {
+    if (displayedRef.current >= targetText.length) {
+      if (displayedRef.current > targetText.length) {
+        carryRef.current = 0
+        setDisplayedLength(targetText.length)
+      }
+      return
+    }
+
+    let rafId = 0
+    let lastTime = performance.now()
+
+    const tick = (now: number) => {
+      const elapsedSec = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000))
+      lastTime = now
+
+      const current = displayedRef.current
+      const remaining = targetText.length - current
+      if (remaining <= 0) {
+        carryRef.current = 0
+        return
+      }
+
+      const rate = Math.min(
+        STREAMING_DISPLAY_CONFIG.MAX_CHARS_PER_SEC,
+        STREAMING_DISPLAY_CONFIG.BASE_CHARS_PER_SEC +
+          remaining * STREAMING_DISPLAY_CONFIG.BACKLOG_CATCHUP_FACTOR,
+      )
+      carryRef.current += rate * elapsedSec
+
+      if (carryRef.current >= 1) {
+        const step = Math.min(remaining, Math.floor(carryRef.current))
+        carryRef.current -= step
+        const next = current + step
+        displayedRef.current = next
+        setDisplayedLength(next)
+        if (next >= targetText.length) {
+          carryRef.current = 0
+          return
+        }
+      }
+
+      rafId = requestAnimationFrame(tick)
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [targetText])
+
+  return targetText.slice(0, displayedLength)
+}
+
+function SmoothedHistoryMarkdown({
+  content,
+  requestId,
+  revealedLengths,
+  fallbackDirs,
+  onOpenImage,
+}: {
+  content: string
+  requestId?: string | null
+  revealedLengths: Map<string, number>
+  fallbackDirs?: readonly string[]
+  onOpenImage?: (image: LightboxImage) => void
+}) {
+  const smoothed = useSmoothedText(content, requestId, revealedLengths)
+  return <MarkdownRenderer content={smoothed} fallbackDirs={fallbackDirs} onOpenImage={onOpenImage} />
+}
+
+function CopyResponseButton({ content }: { content: string }) {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(content).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1400)
+    })
+  }
+
+  return (
+    <div className={styles.aiResponseActions}>
+      <button
+        type="button"
+        className={`${styles.copyResponseBtn} ${copied ? styles.copied : ""}`}
+        title={copied ? "Copied" : "Copy response"}
+        aria-label={copied ? "Copied" : "Copy response"}
+        onClick={handleCopy}
+      >
+        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+        <span>{copied ? "Copied" : "Copy"}</span>
+      </button>
     </div>
   )
 }
@@ -140,6 +345,12 @@ function UserPrompt({
 function TurnStatus({ message }: { message: string | null }) {
   if (!message) return null
   return <div className={styles.agentStatusLine} role={message === "Cancelled" ? "status" : undefined}>{message}</div>
+}
+
+function ToolDotClass(status: "pending" | "done" | "error") {
+  if (status === "done") return styles.timelineDotDone
+  if (status === "error") return styles.timelineDotError
+  return styles.timelineDotPending
 }
 
 function ToolCallsCard({ toolCalls }: { toolCalls: SessionHistoryTurn["toolCalls"] }) {
@@ -164,25 +375,58 @@ function ToolCallsCard({ toolCalls }: { toolCalls: SessionHistoryTurn["toolCalls
         <span className={styles.toolCardHint}>{isExpanded ? "Collapse" : "Expand"}</span>
       </button>
       <div className={`${styles.toolCardList} ${!isExpanded ? styles.toolCardListCollapsed : ""}`} hidden={!isExpanded}>
-        {toolCalls.map((call) => (
-          <div
-            key={call.callId}
-            className={`${styles.toolCardItem} ${call.status === "pending" ? styles.todoPending : ""}`}
-          >
-            <span aria-hidden="true">{call.status === "done" ? "✓" : call.status === "error" ? "✕" : "○"}</span>{" "}
-            {call.name}
-            <span className={styles.srOnly}>{call.status === "done" ? ", done" : call.status === "error" ? ", failed" : ", not finished"}</span>
-          </div>
-        ))}
+        <div className={styles.activityTimeline}>
+          {toolCalls.map((call) => (
+            <div
+              key={call.callId}
+              className={`${styles.timelineStep} ${call.status === "pending" ? styles.todoPending : ""}`}
+            >
+              <span className={`${styles.timelineDot} ${ToolDotClass(call.status)}`} aria-hidden="true" />
+              <div className={styles.timelineCard}>
+                <div className={styles.timelineHeader}>
+                  <span className={styles.toolCallName}>
+                    <span aria-hidden="true">{call.status === "done" ? "✓" : call.status === "error" ? "✕" : "○"}</span>{" "}
+                    {call.name}
+                    <span className={styles.srOnly}>{call.status === "done" ? ", done" : call.status === "error" ? ", failed" : ", not finished"}</span>
+                  </span>
+                  <span className={styles.toolCallDetail}>{formatToolDetail(call.name)}</span>
+                </div>
+                {call.detail && (
+                  <div className={styles.timelineMetaRow} title={call.detail}>
+                    <span className={styles.timelineMetaText}>{call.detail}</span>
+                  </div>
+                )}
+                {call.output && (
+                  <div
+                    className={`${styles.timelineMetaRow} ${call.status === "error" ? styles.timelineMetaError : ""}`}
+                    title={call.output}
+                  >
+                    <span className={styles.timelineMetaText}>{call.output}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   )
 }
 
-function RuntimeTurn({ liveTurn, onOpenImage }: {
+function RuntimeTurn({
+  liveTurn,
+  revealedLengths,
+  onOpenImage,
+}: {
   liveTurn: TurnState
+  revealedLengths: Map<string, number>
   onOpenImage: (image: LightboxImage) => void
 }) {
+  const smoothedText = useSmoothedText(liveTurn.assistantText, liveTurn.requestId, revealedLengths)
+  const liveToolCalls = liveTurn.toolCalls ?? []
+  const fallbackDirs = extractTurnFallbackDirs(liveTurn.prompt, null, liveToolCalls)
+  const isThinking = liveTurn.isStreaming && !liveTurn.permission && !liveTurn.question
+
   return (
     <>
       <UserPrompt
@@ -191,11 +435,23 @@ function RuntimeTurn({ liveTurn, onOpenImage }: {
         onOpenImage={onOpenImage}
       />
       <div className={styles.msgAiRow}>
-        {liveTurn.assistantText ? (
-          <MarkdownRenderer content={liveTurn.assistantText} />
-        ) : liveTurn.isStreaming ? (
-          <div className={styles.thinkingShimmer}>Thinking…</div>
-        ) : null}
+        <ToolCallsCard toolCalls={liveToolCalls} />
+        {isThinking && (
+          <div className={styles.activityTimeline} aria-label="Activity">
+            <div className={styles.timelineStep}>
+              <span className={`${styles.timelineDot} ${styles.timelineDotMuted}`} aria-hidden="true" />
+              <div className={styles.thinkingShimmer}>
+                {liveTurn.toolStatus ? liveTurn.toolStatus : "Thinking…"}
+              </div>
+            </div>
+          </div>
+        )}
+        {smoothedText && (
+          <MarkdownRenderer content={smoothedText} fallbackDirs={fallbackDirs} onOpenImage={onOpenImage} />
+        )}
+        {!liveTurn.isStreaming && liveTurn.assistantText && (
+          <CopyResponseButton content={liveTurn.assistantText} />
+        )}
         <Warnings warnings={liveTurn.warnings} />
         <Todos todos={liveTurn.todos} />
         <TurnStatus message={liveTurn.error} />
@@ -212,12 +468,39 @@ export function ConversationStream({
 }: ConversationStreamProps) {
   const [pathProblems, setPathProblems] = useState<Record<string, string | null>>({})
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null)
+  const [revealedLengths] = useState(() => new Map<string, number>())
   const scrollAreaRef = useRef<HTMLDivElement>(null)
+  const scrollContentRef = useRef<HTMLDivElement>(null)
+  const shouldAutoScrollRef = useRef(true)
   const scrollRafRef = useRef<number | null>(null)
   const prevTurnCountRef = useRef(0)
   const prevLiveRequestIdRef = useRef<string | null>(null)
   const prevPermissionIdRef = useRef<string | null>(null)
   const prevQuestionIdRef = useRef<string | null>(null)
+
+  const scrollToBottom = () => {
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current)
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      if (scrollAreaRef.current) {
+        scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight
+      }
+    })
+  }
+
+  useEffect(() => {
+    const contentEl = scrollContentRef.current
+    if (!contentEl || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      if (shouldAutoScrollRef.current) {
+        scrollToBottom()
+      }
+    })
+    observer.observe(contentEl)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const el = scrollAreaRef.current
@@ -233,15 +516,8 @@ export function ConversationStream({
     const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140
 
     if (isInitialOrSessionSwitch || isNewPromptSubmitted || justAnsweredPrompt || isNearBottom) {
-      if (scrollRafRef.current !== null) {
-        cancelAnimationFrame(scrollRafRef.current)
-      }
-      scrollRafRef.current = requestAnimationFrame(() => {
-        scrollRafRef.current = null
-        if (scrollAreaRef.current) {
-          scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight
-        }
-      })
+      shouldAutoScrollRef.current = true
+      scrollToBottom()
     }
 
     prevTurnCountRef.current = historyTurns.length
@@ -260,13 +536,25 @@ export function ConversationStream({
     pendingHistoryTurns.length,
     liveTurn?.requestId,
     liveTurn?.assistantText,
+    liveTurn?.toolCalls?.length,
+    liveTurn?.todos.length,
     liveTurn?.permission,
     liveTurn?.question,
   ])
 
   return (
     <>
-      <div ref={scrollAreaRef} className={styles.chatScrollArea} tabIndex={-1}>
+      <div
+        ref={scrollAreaRef}
+        className={styles.chatScrollArea}
+        tabIndex={-1}
+        onScroll={() => {
+          const el = scrollAreaRef.current
+          if (!el) return
+          shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+      >
+        <div ref={scrollContentRef} className={styles.chatScrollContent}>
         {historyTurns.map((turn, index) => (
           <Fragment key={`${turn.userSeq}-${turn.assistantSeq}`}>
             {(turn.prompt || (turn.userMedia && turn.userMedia.length > 0)) && (
@@ -285,10 +573,19 @@ export function ConversationStream({
               </div>
             )}
             <div className={styles.msgAiRow}>
-              {turn.assistantText && (
-                <MarkdownRenderer content={turn.assistantText} />
-              )}
               <ToolCallsCard toolCalls={turn.toolCalls} />
+              {turn.assistantText && (
+                <>
+                  <SmoothedHistoryMarkdown
+                    content={turn.assistantText}
+                    requestId={turn.requestId}
+                    revealedLengths={revealedLengths}
+                    fallbackDirs={extractTurnFallbackDirs(turn.prompt, turn.workspacePath, turn.toolCalls)}
+                    onOpenImage={setLightboxImage}
+                  />
+                  <CopyResponseButton content={turn.assistantText} />
+                </>
+              )}
               {turn.media.length > 0 && (
                 <div className={styles.mediaList}>
                   {turn.media.map(({ kind, sha256, name, path }, index) =>
@@ -336,9 +633,11 @@ export function ConversationStream({
           <RuntimeTurn
             key={turn.requestId}
             liveTurn={turn}
+            revealedLengths={revealedLengths}
             onOpenImage={setLightboxImage}
           />
         ))}
+        </div>
       </div>
       <ImageLightbox
         image={lightboxImage}

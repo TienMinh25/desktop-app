@@ -159,12 +159,11 @@ function validateMediaBytes(extension: string, media: MediaDescriptor, bytes: Bu
       throw mismatchedExtension(extension);
     if (
       extension === ".webp" &&
-      !(bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP")
+      !(hasPrefix(bytes, "RIFF") && hasPrefix(bytes, "WEBP", 8))
     )
       throw mismatchedExtension(extension);
     if (extension === ".gif") {
-      const signature = bytes.toString("ascii", 0, 6);
-      if (signature !== "GIF87a" && signature !== "GIF89a") throw mismatchedExtension(extension);
+      if (!hasPrefix(bytes, "GIF87a") && !hasPrefix(bytes, "GIF89a")) throw mismatchedExtension(extension);
       if (countGifFrames(bytes) > 1)
         throw new Error(
           "Animated GIF files are not supported; use a static GIF, PNG, JPEG, or WebP image",
@@ -174,7 +173,8 @@ function validateMediaBytes(extension: string, media: MediaDescriptor, bytes: Bu
   }
 
   if (extension === ".pdf") {
-    if (bytes.subarray(0, 1024).indexOf(Buffer.from("%PDF-")) < 0)
+    // Same rule as the backend (request.go rejects a PDF that does not start with %PDF-)
+    if (!hasPrefix(bytes, "%PDF-"))
       throw mismatchedExtension(extension);
   }
 }
@@ -218,8 +218,10 @@ function skipGifSubBlocks(bytes: Buffer, start: number): number {
   throw new Error("GIF file is malformed");
 }
 
-function hasPrefix(bytes: Buffer, signature: number[]): boolean {
-  return signature.every((value, index) => bytes[index] === value);
+// Compares raw bytes, so no text encoding is involved
+function hasPrefix(bytes: Buffer, signature: number[] | string, offset = 0): boolean {
+  const expected = Buffer.from(signature);
+  return bytes.subarray(offset, offset + expected.length).equals(expected);
 }
 
 function mismatchedExtension(extension: string): Error {

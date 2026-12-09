@@ -1,4 +1,6 @@
 import { useEffect } from "react"
+import { CloudIcon } from "../../assets/icons"
+import { DESKTOP_MESSAGES } from "../../constants"
 import { MainLayout } from "../../components/layout/MainLayout/MainLayout"
 import {
   resolveHistoryTurns,
@@ -11,6 +13,7 @@ import {
 } from "../../stores"
 import { ConversationStream } from "./components/ConversationStream/ConversationStream"
 import { CustomizePanel } from "./components/CustomizePanel/CustomizePanel"
+import { CustomizeSidebar } from "./components/CustomizeSidebar/CustomizeSidebar"
 import { ProjectSidebar } from "./components/ProjectSidebar/ProjectSidebar"
 import { PromptBar } from "./components/PromptBar/PromptBar"
 import styles from "./WorkspacePage.module.scss"
@@ -48,7 +51,6 @@ export function WorkspacePage() {
   const hasEnabledLspServer = useCustomizeStore((state) => state.hasEnabledLspServer)
   const { openCustomize, refreshLspStatus } = useCustomizeStore((state) => state.actions)
   const loadModelCatalog = usePromptSettingsStore((state) => state.actions.loadModelCatalog)
-  const restoreFolderForSession = usePromptSettingsStore((state) => state.actions.restoreFolderForSession)
 
   const activeSession = sessions.find(
     (s) => s.id === activeSessionId && s.projectId === selectedProjectId,
@@ -56,7 +58,7 @@ export function WorkspacePage() {
 
   useEffect(() => {
     if (loadError && isAuthenticated) {
-      toast.error(`Could not load projects from backend: ${loadError}`)
+      toast.error(DESKTOP_MESSAGES.PROJECTS.LOAD_BACKEND_ERROR(loadError))
     }
   }, [loadError, isAuthenticated])
 
@@ -67,18 +69,6 @@ export function WorkspacePage() {
     void loadModelCatalog()
   }, [refreshLspStatus, loadModelCatalog])
 
-  useEffect(() => {
-    void loadModelCatalog()
-  }, [loadModelCatalog])
-
-  useEffect(() => {
-    if (!activeSessionId) return
-    const lastWorkspacePath = [...(history ?? [])]
-      .reverse()
-      .find((item) => item.workspacePath)?.workspacePath ?? null
-    restoreFolderForSession(activeSessionId, lastWorkspacePath)
-  }, [activeSessionId, history, restoreFolderForSession])
-
   const visibleHistory = resolveHistoryTurns(history ?? [], turn, pendingTurns)
   const pane = chatPaneView({
     hasContent: Boolean(turn) || Boolean(queue?.length) || Boolean(pendingTurns?.length) || visibleHistory.length > 0,
@@ -88,7 +78,7 @@ export function WorkspacePage() {
   })
 
   return (
-    <MainLayout sidebarContent={<ProjectSidebar />}>
+    <MainLayout sidebarContent={isCustomizeOpen ? <CustomizeSidebar /> : <ProjectSidebar />}>
       {isCustomizeOpen ? (
         <CustomizePanel />
       ) : (
@@ -97,13 +87,6 @@ export function WorkspacePage() {
             <>
               <div className={styles.chatTopHeader}>
                 <span>{activeSession?.title ?? "New chat"}</span>
-                {turn?.isStreaming && (
-                  <span
-                    className={styles.headerStreamingSpinner}
-                    role="status"
-                    aria-label="Streaming response"
-                  />
-                )}
               </div>
               <ConversationStream
                 key={activeSessionId ?? undefined}
@@ -121,29 +104,12 @@ export function WorkspacePage() {
             </>
           ) : pane === "failed" ? (
             <div className={styles.centerGreeting} role="alert">
-              <p>Could not load this chat.</p>
+              <p>{DESKTOP_MESSAGES.CHAT.LOAD_CHAT_FAILED}</p>
               <button type="button" onClick={() => void loadHistory(activeSessionId)}>Retry</button>
             </div>
           ) : pane === "loading" ? null : (
             <div className={styles.centerGreeting}>
-              <svg
-                className={styles.cloudIcon}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              >
-                <path
-                  d="M6.5 18C4 18 2 16 2 13.5C2 11.2 3.6 9.3 5.8 9C6.4 5.6 9.4 3 13 3C17.1 3 20.5 6.1 20.9 10.1C21.6 10.6 22 11.5 22 12.5C22 14.4 20.4 16 18.5 16H18"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M9 13l2-2-2-2M15 13l-2-2 2-2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <CloudIcon className={styles.cloudIcon} />
               <h1 className={styles.heroTitle}>What should we build?</h1>
               {hasEnabledLspServer === false && (
                 <button

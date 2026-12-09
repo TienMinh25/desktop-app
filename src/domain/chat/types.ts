@@ -67,11 +67,14 @@ export interface ResponsesRequest {
 
 export type ChatFinishReason = "stop" | "tool_calls"
 
+// Follows the backend chat SSE contract (backend-chat-prompt response_contract.go): its event names and
+// payload fields (delta, finish_reason), not plain OpenAI. chat-client folds output_item.* and
+// function_call_arguments.delta into response.completed.output, the items the agent loop replays.
 export type ChatStreamEvent =
-  | { type: "text.delta"; text: string }
-  | { type: "reasoning.delta"; text: string }
-  | { type: "response.output-items"; items: ResponseOutputItem[]; finishReason: ChatFinishReason }
-  | { type: "stream.finished" }
+  | { type: "response.output_text.delta"; delta: string }
+  | { type: "response.reasoning_text.delta"; delta: string }
+  | { type: "response.reasoning_summary_text.delta"; delta: string }
+  | { type: "response.completed"; finish_reason: ChatFinishReason; output: ResponseOutputItem[] }
 
 export interface ChatModel {
   stream(request: ResponsesRequest, signal?: AbortSignal): AsyncIterable<ChatStreamEvent>

@@ -48,7 +48,7 @@ export class ChatClient implements ChatModel {
       const serializedBody = JSON.stringify(wireBody)
       const serializedBytes = Buffer.byteLength(serializedBody, "utf8")
       if (serializedBytes >= RESPONSES_LIMITS.serializedRequestBytes) {
-        throw new Error("Responses request exceeds the 400 MB serialized payload limit")
+        throw new Error("File is too large")
       }
 
       const startedAt = Date.now()
@@ -148,43 +148,16 @@ export class ChatClient implements ChatModel {
                 }
                 let entry: PendingOutputItem
                 if (item.type === "message") {
-                  entry = {
-                    kind: "message",
-                    outputIndex,
-                    id: item.id,
-                    textByContentIndex: new Map(),
-                    done: false,
-                  }
+                  entry = { kind: "message", id: item.id, textByContentIndex: new Map() }
                 } else if (item.type === "function_call") {
                   if (typeof item.call_id !== "string" || typeof item.name !== "string") {
                     throw new Error("Invalid function_call item in response.output_item.added")
                   }
-                  entry = {
-                    kind: "function_call",
-                    outputIndex,
-                    id: item.id,
-                    callId: item.call_id,
-                    name: item.name,
-                    argumentsText: "",
-                    done: false,
-                  }
+                  entry = { kind: "function_call", id: item.id, callId: item.call_id, name: item.name, argumentsText: "" }
                 } else if (item.type === "reasoning") {
-                  entry = {
-                    kind: "reasoning",
-                    outputIndex,
-                    id: item.id,
-                    textByContentIndex: new Map(),
-                    summaryByIndex: new Map(),
-                    done: false,
-                  }
+                  entry = { kind: "reasoning", id: item.id }
                 } else {
-                  entry = {
-                    kind: "other",
-                    outputIndex,
-                    id: item.id,
-                    raw: item as ResponseOutputItem,
-                    done: false,
-                  }
+                  entry = { kind: "other", id: item.id, raw: item as ResponseOutputItem }
                 }
                 itemsByOutputIndex.set(outputIndex, entry)
                 outputIndexByItemId.set(item.id, outputIndex)
@@ -194,46 +167,30 @@ export class ChatClient implements ChatModel {
               case "response.output_text.delta": {
                 const delta = readOptionalDelta(payload.delta, "response.output_text.delta")
                 const contentIndex = readOptionalInteger(payload.content_index, 0, "response.output_text.delta.content_index")
-                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, payload.output_index)
-                if (entry?.kind === "message") {
+                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, frame.event)
+                if (entry.kind === "message") {
                   entry.textByContentIndex.set(contentIndex, (entry.textByContentIndex.get(contentIndex) ?? "") + delta)
                 }
                 if (delta.length > 0) {
-                  yield { type: "text.delta", text: delta }
+                  yield { type: "response.output_text.delta", delta }
                 }
                 break
               }
 
-              case "response.reasoning_text.delta": {
-                const delta = readOptionalDelta(payload.delta, "response.reasoning_text.delta")
-                const contentIndex = readOptionalInteger(payload.content_index, 0, "response.reasoning_text.delta.content_index")
-                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, payload.output_index)
-                if (entry?.kind === "reasoning") {
-                  entry.textByContentIndex.set(contentIndex, (entry.textByContentIndex.get(contentIndex) ?? "") + delta)
-                }
-                if (delta.length > 0) {
-                  yield { type: "reasoning.delta", text: delta }
-                }
-                break
-              }
-
+              // Reasoning text is display-only; replay uses the item from response.output_item.done.
+              case "response.reasoning_text.delta":
               case "response.reasoning_summary_text.delta": {
-                const delta = readOptionalDelta(payload.delta, "response.reasoning_summary_text.delta")
-                const summaryIndex = readOptionalInteger(payload.summary_index, 0, "response.reasoning_summary_text.delta.summary_index")
-                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, payload.output_index)
-                if (entry?.kind === "reasoning") {
-                  entry.summaryByIndex.set(summaryIndex, (entry.summaryByIndex.get(summaryIndex) ?? "") + delta)
-                }
+                const delta = readOptionalDelta(payload.delta, frame.event)
                 if (delta.length > 0) {
-                  yield { type: "reasoning.delta", text: delta }
+                  yield { type: frame.event as "response.reasoning_text.delta" | "response.reasoning_summary_text.delta", delta }
                 }
                 break
               }
 
               case "response.function_call_arguments.delta": {
                 const delta = readOptionalDelta(payload.delta, "response.function_call_arguments.delta")
-                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, payload.output_index)
-                if (entry?.kind === "function_call") {
+                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, frame.event)
+                if (entry.kind === "function_call") {
                   entry.argumentsText += delta
                 }
                 break
@@ -245,31 +202,14 @@ export class ChatClient implements ChatModel {
                   if (typeof payload.item.id !== "string" || !isRecord(payload.item.reasoning)) {
                     throw new Error("Invalid reasoning item in response.output_item.done")
                   }
-                  const existing = itemsByOutputIndex.get(outputIndex)
-                  if (existing?.kind === "reasoning") {
-                    existing.doneItem = payload.item as ResponseOutputItem
-                    existing.done = true
-                  } else {
-                    itemsByOutputIndex.set(outputIndex, {
-                      kind: "reasoning",
-                      outputIndex,
-                      id: payload.item.id,
-                      textByContentIndex: new Map(),
-                      summaryByIndex: new Map(),
-                      doneItem: payload.item as ResponseOutputItem,
-                      done: true,
-                    })
-                    outputIndexByItemId.set(payload.item.id, outputIndex)
-                  }
+                  itemsByOutputIndex.set(outputIndex, { kind: "reasoning", id: payload.item.id, doneItem: payload.item as ResponseOutputItem })
+                  outputIndexByItemId.set(payload.item.id, outputIndex)
                   break
                 }
 
-                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, outputIndex)
-                if (entry) {
-                  if (entry.kind === "reasoning" && !entry.doneItem) {
-                    throw new Error("Completed reasoning item is missing its replay payload")
-                  }
-                  entry.done = true
+                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, frame.event)
+                if (entry.kind === "reasoning" && !entry.doneItem) {
+                  throw new Error("Completed reasoning item is missing its replay payload")
                 }
                 break
               }
@@ -279,11 +219,10 @@ export class ChatClient implements ChatModel {
                 if (finishReason !== "stop" && finishReason !== "tool_calls") {
                   throw new Error("Responses completed event has an invalid finish_reason")
                 }
-                const items = assembleOutputItems(itemsByOutputIndex)
                 yield {
-                  type: "response.output-items",
-                  items,
-                  finishReason: finishReason as ChatFinishReason,
+                  type: "response.completed",
+                  finish_reason: finishReason as ChatFinishReason,
+                  output: assembleOutputItems(itemsByOutputIndex),
                 }
                 completed = true
                 break
@@ -312,8 +251,6 @@ export class ChatClient implements ChatModel {
         activeReader = null
         await reader.cancel().catch(() => {})
       }
-
-      yield { type: "stream.finished" }
     } finally {
       signal?.removeEventListener("abort", forwardAbort)
     }
@@ -337,7 +274,12 @@ function parseEventPayload(data: string): Record<string, unknown> {
   return value
 }
 
+const CREDIT_LIMIT_EXCEEDED_MESSAGE =
+  "Credit limit exceeded: The project you are using has run out of budget, and chat access has been disabled. Please contact your Project Manager for further assistance."
+
 function formatHttpError(status: number, bodyPreview: string | null): string {
+  if (status === 402) return CREDIT_LIMIT_EXCEEDED_MESSAGE
+  if (status === 413) return "File is too large"
   if (!bodyPreview) return `Responses endpoint returned ${status}`
   let parsed: unknown
   try {
@@ -366,6 +308,16 @@ function formatHttpError(status: number, bodyPreview: string | null): string {
       })
       .filter((text) => text.length > 0)
     if (messages.length > 0) errorText = messages.join("; ")
+  }
+
+  if (
+    code === "CREDIT_LIMIT_EXCEEDED" ||
+    (errorText && /credit limit|out of budget|insufficient.*(credit|budget)/i.test(errorText))
+  ) {
+    return CREDIT_LIMIT_EXCEEDED_MESSAGE
+  }
+  if (errorText && /too large|payload.*limit|exceeds.*size/i.test(errorText)) {
+    return "File is too large"
   }
 
   if (code && errorText) return `Responses endpoint returned ${status} (code ${code}): ${errorText}`

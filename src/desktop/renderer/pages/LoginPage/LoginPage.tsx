@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import cmcLogoLogin from "../../assets/cmc_global_login.jpg"
-import { APP_CONFIG, AUTH_VALIDATION } from "../../constants"
+import { EyeIcon, EyeOffIcon, GridSquaresIcon, TextLinesIcon } from "../../assets/icons"
+import { APP_CONFIG, AUTH_VALIDATION, DESKTOP_MESSAGES } from "../../constants"
 import { useAuthStore } from "../../stores"
 import { classifyAuthError } from "../../utils/error-message"
 import { TermsModal } from "./components/TermsModal"
@@ -53,17 +54,17 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
 
   const validateUsername = (value: string): string | null => {
     const trimmed = value.trim()
-    if (!trimmed) return "Username is required."
+    if (!trimmed) return DESKTOP_MESSAGES.AUTH.USERNAME_REQUIRED
     if (trimmed.length > MAX_USERNAME_LENGTH) {
-      return `Username must not exceed ${MAX_USERNAME_LENGTH} characters.`
+      return DESKTOP_MESSAGES.AUTH.USERNAME_TOO_LONG(MAX_USERNAME_LENGTH)
     }
     return null
   }
 
   const validatePassword = (value: string): string | null => {
-    if (!value) return "Password is required."
+    if (!value) return DESKTOP_MESSAGES.AUTH.PASSWORD_REQUIRED
     if (value.length > MAX_PASSWORD_LENGTH) {
-      return `Password must not exceed ${MAX_PASSWORD_LENGTH} characters.`
+      return DESKTOP_MESSAGES.AUTH.PASSWORD_TOO_LONG(MAX_PASSWORD_LENGTH)
     }
     return null
   }
@@ -129,14 +130,7 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
           <div className={styles.featureList}>
             <div className={styles.featureCard}>
               <div className={styles.featureIcon}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                  <path
-                    d="M2 4h12M2 8h8M2 12h10"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <TextLinesIcon size={14} />
               </div>
               <div>
                 <div className={styles.featureTitle}>AI Chat + Coding Agent</div>
@@ -146,44 +140,7 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
 
             <div className={styles.featureCard}>
               <div className={styles.featureIcon}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                  <rect
-                    x="2"
-                    y="2"
-                    width="5.5"
-                    height="5.5"
-                    rx="1.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                  <rect
-                    x="8.5"
-                    y="2"
-                    width="5.5"
-                    height="5.5"
-                    rx="1.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                  <rect
-                    x="2"
-                    y="8.5"
-                    width="5.5"
-                    height="5.5"
-                    rx="1.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                  <rect
-                    x="8.5"
-                    y="8.5"
-                    width="5.5"
-                    height="5.5"
-                    rx="1.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                </svg>
+                <GridSquaresIcon size={14} />
               </div>
               <div>
                 <div className={styles.featureTitle}>Multi-model Support</div>
@@ -263,41 +220,7 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   title={showPassword ? "Hide password" : "Show password"}
                 >
-                  {showPassword ? (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                      <path
-                        d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <circle
-                        cx="12"
-                        cy="12"
-                        r="3"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                      />
-                    </svg>
-                  ) : (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                      <path
-                        d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M1 1l22 22"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  )}
+                  {showPassword ? <EyeIcon size={16} /> : <EyeOffIcon size={16} />}
                 </button>
               </div>
               {passwordError && (
@@ -315,7 +238,8 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
             </div>
 
             <button type="submit" className={styles.submitBtn} disabled={isSubmitDisabled}>
-              {isSubmitting ? "Signing in…" : "Sign in with CMC Account"}
+              {isSubmitting && <span className={styles.submitSpinner} aria-hidden="true" />}
+              <span>{isSubmitting ? "Signing in…" : "Sign in with CMC Account"}</span>
             </button>
           </form>
 

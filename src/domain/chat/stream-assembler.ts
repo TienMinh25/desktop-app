@@ -1,38 +1,10 @@
 import type { ResponseOutputItem } from "./types"
 
 export type PendingOutputItem =
-  | {
-      kind: "message"
-      outputIndex: number
-      id: string
-      textByContentIndex: Map<number, string>
-      done: boolean
-    }
-  | {
-      kind: "function_call"
-      outputIndex: number
-      id: string
-      callId: string
-      name: string
-      argumentsText: string
-      done: boolean
-    }
-  | {
-      kind: "reasoning"
-      outputIndex: number
-      id: string
-      textByContentIndex: Map<number, string>
-      summaryByIndex: Map<number, string>
-      doneItem?: ResponseOutputItem
-      done: boolean
-    }
-  | {
-      kind: "other"
-      outputIndex: number
-      id: string
-      raw: ResponseOutputItem
-      done: boolean
-    }
+  | { kind: "message"; id: string; textByContentIndex: Map<number, string> }
+  | { kind: "function_call"; id: string; callId: string; name: string; argumentsText: string }
+  | { kind: "reasoning"; id: string; doneItem?: ResponseOutputItem }
+  | { kind: "other"; id: string; raw: ResponseOutputItem }
 
 export function assembleOutputItems(itemsByOutputIndex: Map<number, PendingOutputItem>): ResponseOutputItem[] {
   const ordered = [...itemsByOutputIndex.entries()].sort(([a], [b]) => a - b)
@@ -71,22 +43,18 @@ function joinIndexedText(parts: Map<number, string>): string {
     .join("")
 }
 
+// The contract sends item_id on every delta and on output_item.done for message/function_call.
+// An unknown id is a protocol error: guessing by output_index could put text in the wrong item.
 export function findPendingItem(
   itemsByOutputIndex: Map<number, PendingOutputItem>,
   outputIndexByItemId: Map<string, number>,
   itemId: unknown,
-  outputIndex: unknown,
-): PendingOutputItem | undefined {
-  if (typeof itemId === "string") {
-    const mappedIndex = outputIndexByItemId.get(itemId)
-    if (mappedIndex !== undefined) {
-      const byId = itemsByOutputIndex.get(mappedIndex)
-      if (byId) return byId
-    }
+  eventName: string,
+): PendingOutputItem {
+  const outputIndex = typeof itemId === "string" ? outputIndexByItemId.get(itemId) : undefined
+  const entry = outputIndex === undefined ? undefined : itemsByOutputIndex.get(outputIndex)
+  if (!entry) {
+    throw new Error(`${eventName} refers to an unknown item_id`)
   }
-  if (typeof outputIndex === "number" && Number.isInteger(outputIndex)) {
-    return itemsByOutputIndex.get(outputIndex)
-  }
-  return undefined
+  return entry
 }
-

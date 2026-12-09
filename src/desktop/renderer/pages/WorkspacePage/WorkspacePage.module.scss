@@ -16,22 +16,6 @@
   flex-shrink: 0;
 }
 
-@keyframes headerSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.headerStreamingSpinner {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  border: 2px solid $border-color;
-  border-top-color: var(--accent-primary);
-  flex-shrink: 0;
-  animation: headerSpin 0.75s linear infinite;
-}
-
 .centerGreeting {
   margin: auto 0;
   display: flex;

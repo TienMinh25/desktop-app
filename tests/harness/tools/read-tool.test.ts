@@ -118,4 +118,14 @@ it("returns image and PDF data URLs", async () => {
     { type: "input_text", text: "Read file: doc.pdf (PDF document)." },
     { type: "input_file", filename: "doc.pdf", file_data: `data:application/pdf;base64,${pdfBytes.toString("base64")}` },
   ])
+
+  await writeFile(join(testContext.context.workspacePath, "preamble.pdf"), Buffer.from("junk\n%PDF-1.7\n"))
+  const preambleRun = readTool.prepare!({ path: "preamble.pdf" }, mediaContext)
+    .then((prepared) => readTool.execute({ path: "preamble.pdf" }, mediaContext, prepared.data))
+  await expect(preambleRun).rejects.toThrow("File content does not match the .pdf extension")
+  // 0xA5 = "%" with the high bit set; an ASCII decode would wrongly read it as "%"
+  await writeFile(join(testContext.context.workspacePath, "highbit.pdf"), Buffer.from([0xa5, ...Buffer.from("PDF-1.7\n")]))
+  const highBitRun = readTool.prepare!({ path: "highbit.pdf" }, mediaContext)
+    .then((prepared) => readTool.execute({ path: "highbit.pdf" }, mediaContext, prepared.data))
+  await expect(highBitRun).rejects.toThrow("File content does not match the .pdf extension")
 })
