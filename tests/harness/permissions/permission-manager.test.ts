@@ -23,6 +23,28 @@ describe("PermissionManager approval modes", () => {
     await expect(result).resolves.toBeUndefined()
   })
 
+  it("keeps an approval pending until the user responds or the session is stopped", async () => {
+    const events: HarnessEvent[] = []
+    const manager = new PermissionManager((event) => events.push(event))
+    const result = manager.request(request, "manual")
+    const permissionEvent = events.find((event) => event.type === "permission.required")
+    if (permissionEvent?.type !== "permission.required") throw new Error("Expected permission.required")
+
+    manager.cancelSession("another-session")
+    manager.respond(permissionEvent.permissionRequestId, "allow")
+    await expect(result).resolves.toBeUndefined()
+  })
+
+  it("rejects pending approvals when their session is stopped", async () => {
+    const events: HarnessEvent[] = []
+    const manager = new PermissionManager((event) => events.push(event))
+    const result = manager.request(request, "manual")
+
+    manager.cancelSession(request.sessionId)
+
+    await expect(result).rejects.toThrow("Permission request canceled because its session was stopped")
+  })
+
   it("automatically allows safe policy decisions but still asks for risky operations", async () => {
     const safeEvents: HarnessEvent[] = []
     const safe = new PermissionManager((event) => safeEvents.push(event))
@@ -70,33 +92,17 @@ describe("PermissionManager approval modes", () => {
     }
   })
 
-  it("automatically approves ask decisions in full-access mode but keeps explicit deny rules", async () => {
+  it("automatically approves ask decisions in full-access mode", async () => {
     const events: HarnessEvent[] = []
-    const manager = new PermissionManager((event) => events.push(event), [
-      { tool: "write", pattern: "**/*", decision: "deny" },
-    ])
+    const manager = new PermissionManager((event) => events.push(event))
 
     await expect(manager.request({ ...request, tool: "edit", action: "edit" }, "full-access")).resolves.toBeUndefined()
     expect(events).toHaveLength(0)
-    await expect(manager.request({ ...request, tool: "write", action: "write" }, "full-access")).rejects.toThrow("Permission denied by policy")
   })
 
-  it("keeps ordered policy rules as the source of allow, ask, and deny decisions", async () => {
+  it("uses the shell permission default", async () => {
     const events: HarnessEvent[] = []
-    const manager = new PermissionManager((event) => events.push(event), [
-      { tool: "read", pattern: "**/*", decision: "deny" },
-      { tool: "read", pattern: "**/index.ts", decision: "allow" },
-    ])
-
-    await expect(manager.request(request, "auto-safe")).resolves.toBeUndefined()
-    expect(events).toHaveLength(0)
-  })
-
-  it("uses the shell permission default and does not apply legacy bash rules", async () => {
-    const events: HarnessEvent[] = []
-    const manager = new PermissionManager((event) => events.push(event), [
-      { tool: "bash", pattern: "*", decision: "allow" },
-    ])
+    const manager = new PermissionManager((event) => events.push(event))
     const result = manager.request({ ...request, tool: "shell", action: "run a shell command" }, "auto-safe")
     const permissionEvent = events.find((event) => event.type === "permission.required")
     expect(permissionEvent?.type).toBe("permission.required")

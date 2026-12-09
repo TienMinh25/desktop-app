@@ -1,8 +1,12 @@
-import { Fragment, useId, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import type { SessionHistoryTurn } from "../../../../../../contracts/session-history"
+import { STREAMING_DISPLAY_CONFIG } from "../../../../constants"
 import type { RetiredTurnExtras, TurnState } from "../../../../stores"
+import { CheckIcon, CopyIcon, FileIcon } from "../../../../assets/icons"
+import { ImageLightbox, type LightboxImage } from "../../../../components/ui/ImageLightbox/ImageLightbox"
 import { MarkdownRenderer } from "../../../../components/ui/MarkdownRenderer/MarkdownRenderer"
-import { splitTitleAndBody } from "../../../../utils/text"
+import { Tooltip } from "../../../../components/ui/Tooltip/Tooltip"
+import { openLocalFileWithToast } from "../../../../utils/open-local-file"
 import styles from "./ConversationStream.module.scss"
 
 interface ConversationStreamProps {
@@ -68,91 +72,82 @@ function Todos({ todos }: { todos: TurnState["todos"] }) {
   )
 }
 
-function QuestionCard({ question, onQuestionAnswer }: {
-  question: NonNullable<TurnState["question"]>
-  onQuestionAnswer: ConversationStreamProps["onQuestionAnswer"]
-}) {
-  const choicesId = useId()
-  const [selectedChoice, setSelectedChoice] = useState<string | null>(null)
-  const [customAnswer, setCustomAnswer] = useState("")
-  const choices = question.choices ?? []
-  const { title, body } = splitTitleAndBody(question.prompt)
-  const questionTitle = body ? title : "Question from the agent"
-  const trimmedAnswer = customAnswer.trim()
-  const answer = selectedChoice ?? trimmedAnswer
-  const showSelectionAction = choices.length > 0 && (selectedChoice !== null || !trimmedAnswer)
+function extractParentDir(filePath: string): string | null {
+  const trimmed = filePath.trim()
+  const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+  return idx > 0 ? trimmed.slice(0, idx) : null
+}
 
-  const submitAnswer = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (answer) onQuestionAnswer(question.id, answer)
+function extractTurnFallbackDirs(
+  prompt: string,
+  workspacePath?: string | null,
+  toolCalls?: readonly { detail?: string }[],
+): string[] {
+  const dirs: string[] = []
+  const addDir = (dir: string | null | undefined) => {
+    if (dir && !dirs.includes(dir)) dirs.push(dir)
   }
 
-  return (
-    <section className={styles.questionCard} aria-live="polite">
-      <div className={styles.questionHeader}>
-        <span className={styles.questionIcon} aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.35" />
-            <path d="M8 4.6v3.6l2.2 1.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-        <strong className={styles.questionTitle}>{questionTitle}</strong>
-      </div>
-      <p className={styles.questionDescription}>{body || title}</p>
+  for (const match of prompt.matchAll(/@\[([^[\]]+)\]/g)) {
+    const filePath = match[1]
+    if (filePath) addDir(extractParentDir(filePath))
+  }
+  if (toolCalls) {
+    for (const call of toolCalls) {
+      if (call.detail) addDir(extractParentDir(call.detail))
+    }
+  }
+  addDir(workspacePath)
+  return dirs
+}
 
-      <form className={styles.questionForm} onSubmit={submitAnswer}>
-        {choices.length > 0 && (
-          <fieldset className={styles.questionChoices} aria-label={questionTitle}>
-            {choices.map((choice) => {
-              const { title, body } = splitTitleAndBody(choice)
-              const isSelected = selectedChoice === choice
-              return (
-                <label key={choice} className={`${styles.questionOptionCard} ${isSelected ? styles.questionOptionSelected : ""}`}>
-                  <input
-                    className={styles.srOnly}
-                    type="radio"
-                    name={choicesId}
-                    value={choice}
-                    checked={isSelected}
-                    onChange={() => setSelectedChoice(choice)}
-                  />
-                  <span className={styles.questionRadio} aria-hidden="true">
-                    {isSelected && <span className={styles.questionRadioDot} />}
-                  </span>
-                  <span className={styles.questionOptionText}>
-                    <span className={styles.questionOptionTitle}>{title}</span>
-                    {body && <span className={styles.questionOptionBody}>{body}</span>}
-                  </span>
-                </label>
-              )
-            })}
-          </fieldset>
-        )}
-        <textarea
-          aria-label="Your answer"
-          value={customAnswer}
-          onChange={(event) => {
-            setCustomAnswer(event.target.value)
-            setSelectedChoice(null)
-          }}
-          maxLength={10_000}
-          autoFocus={choices.length === 0}
-          placeholder={choices.length ? "Type a custom answer…" : "Type your answer…"}
-        />
-        <div className={styles.questionActions}>
-          <button type="button" className={styles.questionSkipBtn} onClick={() => onQuestionAnswer(question.id, "Skipped")}>
-            Skip for now
-          </button>
-          <button type="submit" className={styles.questionContinueBtn} disabled={!answer}>
-            {showSelectionAction ? "Continue with selection" : "Send answer"}
-          </button>
-        </div>
-      </form>
-    </section>
+function renderPromptWithFiles(prompt: string) {
+  const pattern = /@\[([^[\]]+)\]/g
+  const nodes: Array<string | { key: string; path: string; name: string }> = []
+  let lastIndex = 0
+  for (const match of prompt.matchAll(pattern)) {
+    const idx = match.index ?? 0
+    if (idx > lastIndex) {
+      nodes.push(prompt.slice(lastIndex, idx))
+    }
+    const filePath = match[1] ?? ""
+    if (filePath) {
+      const name = filePath.split(/[\\/]/).filter(Boolean).at(-1) ?? filePath
+      nodes.push({ key: `${idx}-${filePath}`, path: filePath, name })
+    }
+    lastIndex = idx + match[0].length
+  }
+  if (lastIndex < prompt.length) {
+    nodes.push(prompt.slice(lastIndex))
+  }
+  if (nodes.length === 0) return prompt
+  return nodes.map((part) =>
+    typeof part === "string" ? (
+      part
+    ) : (
+      <Tooltip key={part.key} content={part.path}>
+        <button
+          type="button"
+          className={styles.bubbleFileToken}
+          onClick={() => openLocalFileWithToast(part.path)}
+        >
+          <FileIcon className={styles.bubbleFileIcon} size={13} />
+          <span>{part.name}</span>
+        </button>
+      </Tooltip>
+    ),
   )
 }
 
-function UserPrompt({ prompt }: { prompt: string }) {
+function UserPrompt({
+  prompt,
+  images,
+  onOpenImage,
+}: {
+  prompt: string
+  images?: readonly { src: string; name: string }[]
+  onOpenImage: (image: LightboxImage) => void
+}) {
   const [copied, setCopied] = useState(false)
 
   const copyPrompt = () => {
@@ -171,22 +166,178 @@ function UserPrompt({ prompt }: { prompt: string }) {
         aria-label={copied ? "Copied" : "Copy prompt"}
         onClick={copyPrompt}
       >
-        {copied ? (
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ) : (
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
-            <path
-              d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5.5A1.5 1.5 0 0 0 4 11h1.5"
-              stroke="currentColor"
-              strokeWidth="1.3"
-            />
-          </svg>
-        )}
+        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
       </button>
-      <div className={styles.msgUserBubble}>{prompt}</div>
+      <div className={styles.msgUserContent}>
+        {images && images.length > 0 && (
+          <div className={styles.userImagesList}>
+            {images.map((img, index) => (
+              <button
+                key={`${img.name}-${index}`}
+                type="button"
+                className={styles.userAttachedImageButton}
+                aria-label={`Open ${img.name} image preview`}
+                onClick={() => onOpenImage(img)}
+              >
+                <img
+                  className={styles.userAttachedImage}
+                  src={img.src}
+                  alt={img.name}
+                  loading="lazy"
+                />
+              </button>
+            ))}
+          </div>
+        )}
+        <div className={styles.msgUserBubble}>{renderPromptWithFiles(prompt)}</div>
+      </div>
+    </div>
+  )
+}
+
+function formatToolDetail(name: string): string {
+  const normalized = name.toLowerCase()
+  switch (normalized) {
+    case "shell":
+      return "Execute terminal command"
+    case "read":
+      return "Read file contents"
+    case "write":
+      return "Create or overwrite file"
+    case "edit":
+      return "Modify file"
+    case "apply_patch":
+      return "Apply code patch"
+    case "grep":
+    case "search":
+      return "Search in workspace"
+    case "glob":
+      return "Find matching files"
+    case "webfetch":
+      return "Fetch web content"
+    case "lsp":
+      return "Query language server"
+    case "skill":
+      return "Load skill instructions"
+    case "todowrite":
+      return "Update task list"
+    case "question":
+      return "Ask clarifying question"
+    default:
+      return "Run tool"
+  }
+}
+
+function useSmoothedText(
+  targetText: string,
+  requestId?: string | null,
+  revealedLengths?: Map<string, number>,
+): string {
+  const [displayedLength, setDisplayedLength] = useState(() => {
+    if (!requestId || !revealedLengths?.has(requestId)) return targetText.length
+    return Math.min(targetText.length, revealedLengths.get(requestId) ?? targetText.length)
+  })
+  const displayedRef = useRef(displayedLength)
+  const carryRef = useRef(0)
+
+  useEffect(() => {
+    displayedRef.current = displayedLength
+    if (requestId && revealedLengths) {
+      revealedLengths.set(requestId, displayedLength)
+    }
+  }, [displayedLength, requestId, revealedLengths])
+
+  useEffect(() => {
+    if (displayedRef.current >= targetText.length) {
+      if (displayedRef.current > targetText.length) {
+        carryRef.current = 0
+        setDisplayedLength(targetText.length)
+      }
+      return
+    }
+
+    let rafId = 0
+    let lastTime = performance.now()
+
+    const tick = (now: number) => {
+      const elapsedSec = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000))
+      lastTime = now
+
+      const current = displayedRef.current
+      const remaining = targetText.length - current
+      if (remaining <= 0) {
+        carryRef.current = 0
+        return
+      }
+
+      const rate = Math.min(
+        STREAMING_DISPLAY_CONFIG.MAX_CHARS_PER_SEC,
+        STREAMING_DISPLAY_CONFIG.BASE_CHARS_PER_SEC +
+          remaining * STREAMING_DISPLAY_CONFIG.BACKLOG_CATCHUP_FACTOR,
+      )
+      carryRef.current += rate * elapsedSec
+
+      if (carryRef.current >= 1) {
+        const step = Math.min(remaining, Math.floor(carryRef.current))
+        carryRef.current -= step
+        const next = current + step
+        displayedRef.current = next
+        setDisplayedLength(next)
+        if (next >= targetText.length) {
+          carryRef.current = 0
+          return
+        }
+      }
+
+      rafId = requestAnimationFrame(tick)
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [targetText])
+
+  return targetText.slice(0, displayedLength)
+}
+
+function SmoothedHistoryMarkdown({
+  content,
+  requestId,
+  revealedLengths,
+  fallbackDirs,
+  onOpenImage,
+}: {
+  content: string
+  requestId?: string | null
+  revealedLengths: Map<string, number>
+  fallbackDirs?: readonly string[]
+  onOpenImage?: (image: LightboxImage) => void
+}) {
+  const smoothed = useSmoothedText(content, requestId, revealedLengths)
+  return <MarkdownRenderer content={smoothed} fallbackDirs={fallbackDirs} onOpenImage={onOpenImage} />
+}
+
+function CopyResponseButton({ content }: { content: string }) {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(content).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1400)
+    })
+  }
+
+  return (
+    <div className={styles.aiResponseActions}>
+      <button
+        type="button"
+        className={`${styles.copyResponseBtn} ${copied ? styles.copied : ""}`}
+        title={copied ? "Copied" : "Copy response"}
+        aria-label={copied ? "Copied" : "Copy response"}
+        onClick={handleCopy}
+      >
+        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+        <span>{copied ? "Copied" : "Copy"}</span>
+      </button>
     </div>
   )
 }
@@ -196,38 +347,112 @@ function TurnStatus({ message }: { message: string | null }) {
   return <div className={styles.agentStatusLine} role={message === "Cancelled" ? "status" : undefined}>{message}</div>
 }
 
-function RuntimeTurn({ liveTurn, onPermissionDecision, onQuestionAnswer }: {
+function ToolDotClass(status: "pending" | "done" | "error") {
+  if (status === "done") return styles.timelineDotDone
+  if (status === "error") return styles.timelineDotError
+  return styles.timelineDotPending
+}
+
+function ToolCallsCard({ toolCalls }: { toolCalls: SessionHistoryTurn["toolCalls"] }) {
+  const [isExpanded, setIsExpanded] = useState(false)
+  if (toolCalls.length === 0) return null
+
+  return (
+    <section className={styles.toolCard} aria-label="Tool calls">
+      <button
+        type="button"
+        className={styles.toolCardToggle}
+        aria-expanded={isExpanded}
+        onClick={() => setIsExpanded((prev) => !prev)}
+      >
+        <span className={styles.toolCardTitle}>
+          <span className={`${styles.toolCardChevron} ${isExpanded ? styles.toolCardChevronOpen : ""}`} aria-hidden="true">
+            ▸
+          </span>
+          <strong>Tools</strong>
+          <span className={styles.toolCardCount}>{toolCalls.length}</span>
+        </span>
+        <span className={styles.toolCardHint}>{isExpanded ? "Collapse" : "Expand"}</span>
+      </button>
+      <div className={`${styles.toolCardList} ${!isExpanded ? styles.toolCardListCollapsed : ""}`} hidden={!isExpanded}>
+        <div className={styles.activityTimeline}>
+          {toolCalls.map((call) => (
+            <div
+              key={call.callId}
+              className={`${styles.timelineStep} ${call.status === "pending" ? styles.todoPending : ""}`}
+            >
+              <span className={`${styles.timelineDot} ${ToolDotClass(call.status)}`} aria-hidden="true" />
+              <div className={styles.timelineCard}>
+                <div className={styles.timelineHeader}>
+                  <span className={styles.toolCallName}>
+                    <span aria-hidden="true">{call.status === "done" ? "✓" : call.status === "error" ? "✕" : "○"}</span>{" "}
+                    {call.name}
+                    <span className={styles.srOnly}>{call.status === "done" ? ", done" : call.status === "error" ? ", failed" : ", not finished"}</span>
+                  </span>
+                  <span className={styles.toolCallDetail}>{formatToolDetail(call.name)}</span>
+                </div>
+                {call.detail && (
+                  <div className={styles.timelineMetaRow} title={call.detail}>
+                    <span className={styles.timelineMetaText}>{call.detail}</span>
+                  </div>
+                )}
+                {call.output && (
+                  <div
+                    className={`${styles.timelineMetaRow} ${call.status === "error" ? styles.timelineMetaError : ""}`}
+                    title={call.output}
+                  >
+                    <span className={styles.timelineMetaText}>{call.output}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function RuntimeTurn({
+  liveTurn,
+  revealedLengths,
+  onOpenImage,
+}: {
   liveTurn: TurnState
-} & Pick<ConversationStreamProps, "onPermissionDecision" | "onQuestionAnswer">) {
-  const livePermission = liveTurn.permission
-  const liveQuestion = liveTurn.question
+  revealedLengths: Map<string, number>
+  onOpenImage: (image: LightboxImage) => void
+}) {
+  const smoothedText = useSmoothedText(liveTurn.assistantText, liveTurn.requestId, revealedLengths)
+  const liveToolCalls = liveTurn.toolCalls ?? []
+  const fallbackDirs = extractTurnFallbackDirs(liveTurn.prompt, null, liveToolCalls)
+  const isThinking = liveTurn.isStreaming && !liveTurn.permission && !liveTurn.question
 
   return (
     <>
-      <UserPrompt prompt={liveTurn.prompt} />
+      <UserPrompt
+        prompt={liveTurn.prompt}
+        images={liveTurn.images?.map((img) => ({ src: img.dataUrl, name: img.name }))}
+        onOpenImage={onOpenImage}
+      />
       <div className={styles.msgAiRow}>
-        {liveTurn.assistantText ? (
-          <MarkdownRenderer content={liveTurn.assistantText} />
-        ) : liveTurn.isStreaming ? (
-          <div className={styles.agentStatusLine}>Thinking…</div>
-        ) : null}
-        {liveTurn.isStreaming && <div className={styles.agentStatusLine}>Generating response…</div>}
-        {liveTurn.toolStatus && <div className={styles.agentStatusLine}>{liveTurn.toolStatus}</div>}
-        <Warnings warnings={liveTurn.warnings} />
-        {livePermission && (
-          <section className={styles.permissionCard}>
-            <strong>Allow {livePermission.tool} to {livePermission.action}?</strong>
-            <span>{livePermission.reason}</span>
-            <code>{livePermission.resource}</code>
-            <div className={styles.permissionActions}>
-              <button onClick={() => onPermissionDecision(livePermission.id, "deny")}>Deny</button>
-              <button onClick={() => onPermissionDecision(livePermission.id, "allow")}>Allow once</button>
+        <ToolCallsCard toolCalls={liveToolCalls} />
+        {isThinking && (
+          <div className={styles.activityTimeline} aria-label="Activity">
+            <div className={styles.timelineStep}>
+              <span className={`${styles.timelineDot} ${styles.timelineDotMuted}`} aria-hidden="true" />
+              <div className={styles.thinkingShimmer}>
+                {liveTurn.toolStatus ? liveTurn.toolStatus : "Thinking…"}
+              </div>
             </div>
-          </section>
+          </div>
         )}
-        {liveQuestion && (
-          <QuestionCard key={liveQuestion.id} question={liveQuestion} onQuestionAnswer={onQuestionAnswer} />
+        {smoothedText && (
+          <MarkdownRenderer content={smoothedText} fallbackDirs={fallbackDirs} onOpenImage={onOpenImage} />
         )}
+        {!liveTurn.isStreaming && liveTurn.assistantText && (
+          <CopyResponseButton content={liveTurn.assistantText} />
+        )}
+        <Warnings warnings={liveTurn.warnings} />
         <Todos todos={liveTurn.todos} />
         <TurnStatus message={liveTurn.error} />
       </div>
@@ -240,87 +465,185 @@ export function ConversationStream({
   retiredTurns = {},
   pendingHistoryTurns = [],
   liveTurn,
-  onPermissionDecision,
-  onQuestionAnswer,
 }: ConversationStreamProps) {
   const [pathProblems, setPathProblems] = useState<Record<string, string | null>>({})
+  const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null)
+  const [revealedLengths] = useState(() => new Map<string, number>())
+  const scrollAreaRef = useRef<HTMLDivElement>(null)
+  const scrollContentRef = useRef<HTMLDivElement>(null)
+  const shouldAutoScrollRef = useRef(true)
+  const scrollRafRef = useRef<number | null>(null)
+  const prevTurnCountRef = useRef(0)
+  const prevLiveRequestIdRef = useRef<string | null>(null)
+  const prevPermissionIdRef = useRef<string | null>(null)
+  const prevQuestionIdRef = useRef<string | null>(null)
+
+  const scrollToBottom = () => {
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current)
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      if (scrollAreaRef.current) {
+        scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight
+      }
+    })
+  }
+
+  useEffect(() => {
+    const contentEl = scrollContentRef.current
+    if (!contentEl || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      if (shouldAutoScrollRef.current) {
+        scrollToBottom()
+      }
+    })
+    observer.observe(contentEl)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const el = scrollAreaRef.current
+    if (!el) return
+
+    const currentPermissionId = liveTurn?.permission?.id ?? null
+    const currentQuestionId = liveTurn?.question?.id ?? null
+    const isInitialOrSessionSwitch = prevTurnCountRef.current === 0 && prevLiveRequestIdRef.current === null
+    const isNewPromptSubmitted = Boolean(liveTurn?.requestId && liveTurn.requestId !== prevLiveRequestIdRef.current)
+    const justAnsweredPrompt =
+      (prevPermissionIdRef.current !== null && currentPermissionId === null) ||
+      (prevQuestionIdRef.current !== null && currentQuestionId === null)
+    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140
+
+    if (isInitialOrSessionSwitch || isNewPromptSubmitted || justAnsweredPrompt || isNearBottom) {
+      shouldAutoScrollRef.current = true
+      scrollToBottom()
+    }
+
+    prevTurnCountRef.current = historyTurns.length
+    prevLiveRequestIdRef.current = liveTurn?.requestId ?? null
+    prevPermissionIdRef.current = currentPermissionId
+    prevQuestionIdRef.current = currentQuestionId
+
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+    }
+  }, [
+    historyTurns.length,
+    pendingHistoryTurns.length,
+    liveTurn?.requestId,
+    liveTurn?.assistantText,
+    liveTurn?.toolCalls?.length,
+    liveTurn?.todos.length,
+    liveTurn?.permission,
+    liveTurn?.question,
+  ])
 
   return (
-    <div className={styles.chatScrollArea}>
-      {historyTurns.map((turn, index) => (
-        <Fragment key={`${turn.userSeq}-${turn.assistantSeq}`}>
-          {turn.prompt && (
-            <UserPrompt prompt={turn.prompt} />
-          )}
-          {/* The folder belongs to the prompt, shown only when it changes from the turn before */}
-          {turn.workspacePath && turn.workspacePath !== historyTurns[index - 1]?.workspacePath && (
-            <div className={styles.turnWorkspacePath} title={turn.workspacePath}>
-              Workspace: {folderName(turn.workspacePath)}
-            </div>
-          )}
-          <div className={styles.msgAiRow}>
-            {turn.assistantText && (
-              <MarkdownRenderer content={turn.assistantText} />
+    <>
+      <div
+        ref={scrollAreaRef}
+        className={styles.chatScrollArea}
+        tabIndex={-1}
+        onScroll={() => {
+          const el = scrollAreaRef.current
+          if (!el) return
+          shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+      >
+        <div ref={scrollContentRef} className={styles.chatScrollContent}>
+        {historyTurns.map((turn, index) => (
+          <Fragment key={`${turn.userSeq}-${turn.assistantSeq}`}>
+            {(turn.prompt || (turn.userMedia && turn.userMedia.length > 0)) && (
+              <UserPrompt
+                prompt={turn.prompt}
+                images={(turn.userMedia ?? [])
+                  .filter((m): m is typeof m & { sha256: string } => m.kind === "image" && Boolean(m.sha256))
+                  .map((m) => ({ src: `ccodex-media://${m.sha256}`, name: m.name }))}
+                onOpenImage={setLightboxImage}
+              />
             )}
-            {turn.toolCalls.length > 0 && (
-              <section className={styles.todoCard} aria-label="Tool calls">
-                <strong>Tools</strong>
-                {turn.toolCalls.map((call) => (
-                  <div
-                    key={call.callId}
-                    className={call.status === "pending" ? styles.todoPending : undefined}
-                  >
-                    <span aria-hidden="true">{call.status === "done" ? "✓" : call.status === "error" ? "✕" : "○"}</span>{" "}
-                    {call.name}
-                    <span className={styles.srOnly}>{call.status === "done" ? ", done" : call.status === "error" ? ", failed" : ", not finished"}</span>
-                  </div>
-                ))}
-              </section>
-            )}
-            {turn.media.length > 0 && (
-              <div className={styles.mediaList}>
-                {turn.media.map(({ kind, sha256, name, path }, index) =>
-                  kind === "image" && sha256 ? (
-                    <img
-                      key={`${sha256}-${index}`}
-                      className={styles.mediaImage}
-                      src={`ccodex-media://${sha256}`}
-                      loading="lazy"
-                      alt={name}
-                    />
-                  ) : path ? (
-                    <MediaPathRow
-                      key={`${path}-${index}`}
-                      path={path}
-                      name={name}
-                      problem={pathProblems[path] ?? null}
-                      setProblem={(problem) => setPathProblems(prev => ({ ...prev, [path]: problem }))}
-                    />
-                  ) : null,
-                )}
+            {/* The folder belongs to the prompt, shown only when it changes from the turn before */}
+            {turn.workspacePath && turn.workspacePath !== historyTurns[index - 1]?.workspacePath && (
+              <div className={styles.turnWorkspacePath} title={turn.workspacePath}>
+                Workspace: {folderName(turn.workspacePath)}
               </div>
             )}
-            {turn.requestId && retiredTurns[turn.requestId] && (
-              <>
-                <Warnings warnings={retiredTurns[turn.requestId]!.warnings} />
-                <Todos todos={retiredTurns[turn.requestId]!.todos} />
-              </>
-            )}
-            {turn.state === "interrupted" && (
-              <div className={styles.agentStatusLine}>This turn was interrupted.</div>
-            )}
-            <TurnStatus message={turn.errorMessage || (turn.state === "failed" ? "This turn failed." : null)} />
-          </div>
-        </Fragment>
-      ))}
-      {(liveTurn ? [...pendingHistoryTurns, liveTurn] : pendingHistoryTurns).map(turn => (
-        <RuntimeTurn
-          key={turn.requestId}
-          liveTurn={turn}
-          onPermissionDecision={onPermissionDecision}
-          onQuestionAnswer={onQuestionAnswer}
-        />
-      ))}
-    </div>
+            <div className={styles.msgAiRow}>
+              <ToolCallsCard toolCalls={turn.toolCalls} />
+              {turn.assistantText && (
+                <>
+                  <SmoothedHistoryMarkdown
+                    content={turn.assistantText}
+                    requestId={turn.requestId}
+                    revealedLengths={revealedLengths}
+                    fallbackDirs={extractTurnFallbackDirs(turn.prompt, turn.workspacePath, turn.toolCalls)}
+                    onOpenImage={setLightboxImage}
+                  />
+                  <CopyResponseButton content={turn.assistantText} />
+                </>
+              )}
+              {turn.media.length > 0 && (
+                <div className={styles.mediaList}>
+                  {turn.media.map(({ kind, sha256, name, path }, index) =>
+                    kind === "image" && sha256 ? (
+                      <button
+                        key={`${sha256}-${index}`}
+                        type="button"
+                        className={styles.mediaImageButton}
+                        aria-label={`Open ${name} image preview`}
+                        onClick={() => setLightboxImage({ src: `ccodex-media://${sha256}`, name })}
+                      >
+                        <img
+                          className={styles.mediaImage}
+                          src={`ccodex-media://${sha256}`}
+                          loading="lazy"
+                          alt={name}
+                        />
+                      </button>
+                    ) : path ? (
+                      <MediaPathRow
+                        key={`${path}-${index}`}
+                        path={path}
+                        name={name}
+                        problem={pathProblems[path] ?? null}
+                        setProblem={(problem) => setPathProblems(prev => ({ ...prev, [path]: problem }))}
+                      />
+                    ) : null,
+                  )}
+                </div>
+              )}
+              {turn.requestId && retiredTurns[turn.requestId] && (
+                <>
+                  <Warnings warnings={retiredTurns[turn.requestId]!.warnings} />
+                  <Todos todos={retiredTurns[turn.requestId]!.todos} />
+                </>
+              )}
+              {turn.state === "interrupted" && (
+                <div className={styles.agentStatusLine}>This turn was interrupted.</div>
+              )}
+              <TurnStatus message={turn.errorMessage || (turn.state === "failed" ? "This turn failed." : null)} />
+            </div>
+          </Fragment>
+        ))}
+        {(liveTurn ? [...pendingHistoryTurns, liveTurn] : pendingHistoryTurns).map(turn => (
+          <RuntimeTurn
+            key={turn.requestId}
+            liveTurn={turn}
+            revealedLengths={revealedLengths}
+            onOpenImage={setLightboxImage}
+          />
+        ))}
+        </div>
+      </div>
+      <ImageLightbox
+        image={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+        fallbackFocusRef={scrollAreaRef}
+      />
+    </>
   )
 }

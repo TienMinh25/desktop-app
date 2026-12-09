@@ -48,11 +48,10 @@ const knownParts = new Map<string, z.ZodType>([
   ["message", z.object({ role: z.enum(["user", "assistant"]), content })],
   ["function_call", z.object({ id, call_id: id, name: z.string().min(1), arguments: z.string() })],
   ["function_call_output", z.object({ call_id: id, output: content })],
-  ["reasoning", z.object({
-    id,
-    summary: z.array(z.object({ type: z.literal("summary_text"), text: z.string() })),
-    encrypted_content: z.string().nullish(),
-  })],
+  ["reasoning", z.union([
+    z.object({ id, reasoning: z.record(z.string(), z.unknown()) }),
+    z.object({ id, summary: z.array(z.object({ type: z.literal("summary_text"), text: z.string() })), encrypted_content: z.string().nullish() }),
+  ])],
   ["text", text],
   ["ccodex_media_ref", mediaRefSchema],
 ])

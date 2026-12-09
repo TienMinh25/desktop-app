@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react"
 import type { LspCustomServer } from "../../../../../../../contracts/lsp"
+import { DESKTOP_MESSAGES } from "../../../../../constants"
 import styles from "./LanguageServersTabView.module.scss"
 
 interface AddCustomLspServerModalProps {
@@ -32,7 +33,7 @@ export function AddCustomLspServerModal({ server, onClose, onSave }: AddCustomLs
       const value = item.trim().toLowerCase()
       return value && !value.startsWith(".") ? `.${value}` : value
     }).filter(Boolean))]
-    if (!parsedExtensions.length) return setError("Add at least one file extension, such as .lua")
+    if (!parsedExtensions.length) return setError(DESKTOP_MESSAGES.CUSTOMIZE.LSP_EXTENSION_REQUIRED)
     setError(null)
     setIsSaving(true)
     try {
@@ -46,7 +47,7 @@ export function AddCustomLspServerModal({ server, onClose, onSave }: AddCustomLs
         languageId: languageId.trim(),
       })
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save language server")
+      setError(saveError instanceof Error ? saveError.message : DESKTOP_MESSAGES.CUSTOMIZE.LSP_CUSTOM_SAVE_FAILED)
     } finally {
       setIsSaving(false)
     }

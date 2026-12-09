@@ -1,5 +1,12 @@
 import { useRef, useState } from "react"
 import type { ApprovalMode } from "../../../../../../../contracts/permissions"
+import {
+  ApprovalAutoSafeIcon,
+  ApprovalFullAccessIcon,
+  ApprovalManualIcon,
+  CheckIcon,
+  ChevronDownIcon,
+} from "../../../../../assets/icons"
 import { useClickOutside } from "../../../../../hooks/useClickOutside"
 import styles from "../PromptBar.module.scss"
 
@@ -28,40 +35,9 @@ const APPROVAL_MODE_OPTIONS: ReadonlyArray<{
 ]
 
 function ApprovalModeIcon({ mode }: { mode: ApprovalMode }) {
-  if (mode === "manual") {
-    return (
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path
-          d="M8 2.2v5.3M5.6 3.5v4.2M10.4 3.7v4M3.5 6.8v2.7a4.5 4.5 0 0 0 9 0V6.3"
-          stroke="currentColor"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    )
-  }
-  if (mode === "auto-safe") {
-    return (
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.2 1.6" />
-        <path
-          d="M8 5v3.2l2.1 1.2"
-          stroke="currentColor"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    )
-  }
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M8 4.8v3.7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <circle cx="8" cy="11.2" r="0.8" fill="currentColor" />
-    </svg>
-  )
+  if (mode === "manual") return <ApprovalManualIcon />
+  if (mode === "auto-safe") return <ApprovalAutoSafeIcon />
+  return <ApprovalFullAccessIcon />
 }
 
 interface ApprovalModeMenuProps {
@@ -92,9 +68,7 @@ export function ApprovalModeMenu({ approvalMode, onSelectMode }: ApprovalModeMen
       >
         <ApprovalModeIcon mode={approvalMode} />
         <span>{selectedOption.label}</span>
-        <svg width="10" height="10" viewBox="0 0 16 16" fill="none" className={styles.chevronIcon}>
-          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
+        <ChevronDownIcon size={10} className={styles.chevronIcon} />
       </button>
 
       {isOpen && (
@@ -125,17 +99,7 @@ export function ApprovalModeMenu({ approvalMode, onSelectMode }: ApprovalModeMen
                   <span className={styles.approvalOptionTitle}>{option.label}</span>
                   <span className={styles.approvalOptionDescription}>{option.description}</span>
                 </span>
-                {isSelected && (
-                  <svg className={styles.approvalCheckIcon} width="14" height="14" viewBox="0 0 16 16" fill="none">
-                    <path
-                      d="M3 8.5l3.2 3.2L13 5"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                )}
+                {isSelected && <CheckIcon size={14} className={styles.approvalCheckIcon} />}
               </button>
             )
           })}

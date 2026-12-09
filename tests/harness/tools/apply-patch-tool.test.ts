@@ -1,9 +1,9 @@
 import { canCreateFileSymlink } from "../../helpers/file-symlink";
 import { expect, it } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PermissionManager } from "../../../src/harness/permissions/permission-manager";
 import { ToolRegistry } from "../../../src/harness/agent/tool-registry";
 import { applyPatchTool } from "../../../src/harness/tools/apply-patch-tool";
 import { createToolTestContext } from "./tool-test-context";
@@ -170,6 +170,7 @@ it("accepts patch text larger than 1 MB", async () => {
 it("applies an external patch after authorizing each affected absolute path", async () => {
   const testContext = await createToolTestContext();
   const external = await mkdtemp(join(tmpdir(), "patch-external-"));
+  const canonicalExternal = realpathSync(external);
   try {
     const inside = join(testContext.context.workspacePath, "inside.txt");
     const outside = join(external, "outside.txt");
@@ -187,10 +188,10 @@ it("applies an external patch after authorizing each affected absolute path", as
     expect(await readFile(inside, "utf8")).toBe("new\n");
     expect(await readFile(outside, "utf8")).toBe("new\n");
     expect(testContext.permissionRequirements).toContainEqual(
-      expect.objectContaining({ resource: outside, outsideWorkspace: true }),
+      expect.objectContaining({ resource: join(canonicalExternal, "outside.txt"), outsideWorkspace: true }),
     );
     expect(testContext.permissionRequirements).toContainEqual(
-      expect.objectContaining({ resource: inside, outsideWorkspace: false }),
+      expect.objectContaining({ resource: realpathSync(inside), outsideWorkspace: false }),
     );
   } finally {
     await testContext.cleanup();
@@ -226,6 +227,7 @@ it("does not modify any patch file when one affected path is denied", async () =
 it("authorizes both source and destination before moving a file outside the workspace", async () => {
   const testContext = await createToolTestContext();
   const external = await mkdtemp(join(tmpdir(), "patch-move-"));
+  const canonicalExternal = realpathSync(external);
   try {
     const source = join(testContext.context.workspacePath, "source.txt");
     const destination = join(external, "destination.txt");
@@ -234,7 +236,7 @@ it("authorizes both source and destination before moving a file outside the work
     const registry = new ToolRegistry();
     registry.register(applyPatchTool);
     testContext.context.requirePermission = async (request) => {
-      if (request.resource === destination) throw new Error("destination denied");
+      if (request.resource === join(canonicalExternal, "destination.txt")) throw new Error("destination denied");
     };
     await expect(
       registry.execute("apply_patch", JSON.stringify({ patchText }), testContext.context, "call"),
@@ -267,6 +269,7 @@ it("rejects duplicate operations on the same canonical file before modifying it"
 it("moves and updates a file to an authorized external destination", async () => {
   const testContext = await createToolTestContext();
   const external = await mkdtemp(join(tmpdir(), "patch-move-allowed-"));
+  const canonicalExternal = realpathSync(external);
   try {
     const source = join(testContext.context.workspacePath, "source.txt");
     const destination = join(external, "destination.txt");
@@ -283,7 +286,7 @@ it("moves and updates a file to an authorized external destination", async () =>
     expect(await readFile(destination, "utf8")).toBe("after\n");
     await expect(readFile(source, "utf8")).rejects.toThrow();
     expect(testContext.permissionRequirements).toContainEqual(
-      expect.objectContaining({ resource: destination, outsideWorkspace: true }),
+      expect.objectContaining({ resource: join(canonicalExternal, "destination.txt"), outsideWorkspace: true }),
     );
   } finally {
     await testContext.cleanup();
@@ -291,29 +294,3 @@ it("moves and updates a file to an authorized external destination", async () =>
   }
 });
 
-it("enforces a per-path deny rule for a multi-file patch even in full-access mode", async () => {
-  const testContext = await createToolTestContext();
-  const external = await mkdtemp(join(tmpdir(), "patch-policy-"));
-  try {
-    const inside = join(testContext.context.workspacePath, "inside.txt");
-    const outside = join(external, "outside.txt");
-    await writeFile(inside, "old\n");
-    await writeFile(outside, "old\n");
-    const manager = new PermissionManager(() => {}, [
-      { tool: "apply_patch", pattern: outside, decision: "deny" },
-    ]);
-    testContext.context.requirePermission = (request) =>
-      manager.request({ ...request, requestId: "r", sessionId: "s" }, "full-access");
-    const patchText = `*** Begin Patch\n*** Update File: inside.txt\n@@\n-old\n+new\n*** Update File: ${outside}\n@@\n-old\n+new\n*** End Patch`;
-    const registry = new ToolRegistry();
-    registry.register(applyPatchTool);
-    await expect(
-      registry.execute("apply_patch", JSON.stringify({ patchText }), testContext.context, "call"),
-    ).rejects.toThrow("Permission denied by policy");
-    expect(await readFile(inside, "utf8")).toBe("old\n");
-    expect(await readFile(outside, "utf8")).toBe("old\n");
-  } finally {
-    await testContext.cleanup();
-    await rm(external, { recursive: true, force: true });
-  }
-});

@@ -147,6 +147,15 @@ export function resolveLogRowView(entry: DebugLogEntry): LogRowViewModel {
   return { badgeLabel: "IPC", badgeTone: "ipc", primaryText: entry.message }
 }
 
+export function safeJsonStringify(value: unknown): string {
+  if (typeof value === "string") return value
+  try {
+    return JSON.stringify(value) ?? ""
+  } catch {
+    return String(value ?? "")
+  }
+}
+
 export function formatMetaForDisplay(meta: unknown): string {
   if (typeof meta !== "string") {
     return JSON.stringify(meta, null, 2)

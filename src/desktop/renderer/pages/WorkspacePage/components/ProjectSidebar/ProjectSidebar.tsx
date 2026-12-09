@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react"
 import type { SidebarSearchResult } from "../../../../../../contracts/projects"
-import { SIDEBAR_SEARCH_CONFIG, SIDEBAR_TREE_CONFIG } from "../../../../constants"
+import {
+  EditIcon,
+  FolderOpenOutlineIcon,
+  FolderOutlineIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+} from "../../../../assets/icons"
+import { DESKTOP_MESSAGES, SIDEBAR_SEARCH_CONFIG, SIDEBAR_TREE_CONFIG } from "../../../../constants"
 import { ConfirmModal } from "../../../../components/ui/ConfirmModal/ConfirmModal"
 import { useClickOutside } from "../../../../hooks/useClickOutside"
 import { splitHighlightParts } from "../../../../utils/text"
@@ -25,12 +34,13 @@ export function ProjectSidebar() {
   const sessions = useProjectStore((state) => state.sessions)
   const activeSessionId = useProjectStore((state) => state.activeSessionId)
   const expandedProjects = useProjectStore((state) => state.expandedProjects)
-  const { selectProject, toggleExpandProject, selectSession, createNewChat, renameSession, deleteSession } =
+  const { toggleExpandProject, selectSession, createNewChat, renameSession, deleteSession } =
     useProjectStore((state) => state.actions)
 
   const isCustomizeActive = useCustomizeStore((state) => state.isOpen)
-  const { openCustomize, closeCustomize } = useCustomizeStore((state) => state.actions)
+  const { closeCustomize } = useCustomizeStore((state) => state.actions)
 
+  const turns = useChatStore((state) => state.turns)
   const clearSessionRuntime = useChatStore((state) => state.actions.clearSessionRuntime)
 
   const displaySelectedProjectId = isCustomizeActive ? null : selectedProjectId
@@ -91,34 +101,12 @@ export function ProjectSidebar() {
 
   return (
     <div className={styles.sidebarTop}>
-      <button
-        type="button"
-        className={`${styles.customizeNavBtn} ${isCustomizeActive ? styles.customizeActive : ""}`}
-        onClick={() => openCustomize("connectors")}
-      >
-        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" strokeWidth="1.35" />
-          <rect x="9" y="2" width="5" height="5" rx="1" stroke="currentColor" strokeWidth="1.35" />
-          <rect x="2" y="9" width="5" height="5" rx="1" stroke="currentColor" strokeWidth="1.35" />
-          <path d="M11.5 9.2v4.6M9.2 11.5h4.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-        </svg>
-        <span>Customize</span>
-      </button>
-
       <div className={styles.sectionHead}>
         <span>Projects</span>
       </div>
 
       <div className={styles.searchBox}>
-        <svg className={styles.searchIcon} viewBox="0 0 16 16" fill="none">
-          <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.4" />
-          <path
-            d="M10.5 10.5L14 14"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
-        </svg>
+        <SearchIcon className={styles.searchIcon} />
         <input
           className={styles.searchInput}
           placeholder="Search projects and chats..."
@@ -171,48 +159,13 @@ export function ProjectSidebar() {
                     className={`${styles.projectSelect} ${isSelected ? styles.active : ""}`}
                     aria-expanded={isExpanded}
                     onClick={() => {
-                      closeCustomize()
-                      selectProject(project.id)
                       toggleExpandProject(project.id)
                     }}
                   >
                     {isExpanded ? (
-                      <svg
-                        className={styles.projectFolderIcon}
-                        width="15"
-                        height="15"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                      >
-                        <path
-                          d="M1.5 12.2V4a1 1 0 0 1 1-1h3.2l1.4 1.5H13a1 1 0 0 1 1 1v1.5"
-                          stroke="currentColor"
-                          strokeWidth="1.25"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        <path
-                          d="M1.5 12.2 3.1 7h11.4l-1.6 5.2a1 1 0 0 1-.95.7H2.45a.95.95 0 0 1-.95-.7Z"
-                          stroke="currentColor"
-                          strokeWidth="1.25"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <FolderOpenOutlineIcon size={15} className={styles.projectFolderIcon} />
                     ) : (
-                      <svg
-                        className={styles.projectFolderIcon}
-                        width="15"
-                        height="15"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                      >
-                        <path
-                          d="M1.5 4a1 1 0 0 1 1-1h3.2l1.4 1.5H13a1 1 0 0 1 1 1v6.8a1 1 0 0 1-1 1H2.5a1 1 0 0 1-1-1z"
-                          stroke="currentColor"
-                          strokeWidth="1.25"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <FolderOutlineIcon size={15} className={styles.projectFolderIcon} />
                     )}
                     <span
                       className={styles.projectName}
@@ -245,17 +198,10 @@ export function ProjectSidebar() {
                       e.stopPropagation()
                       setSearchQuery("")
                       closeCustomize()
-                      createNewChat(project.id)
+                      createNewChat(project.id, { focusPrompt: true })
                     }}
                   >
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path
-                        d="M8 3v10M3 8h10"
-                        stroke="currentColor"
-                        strokeWidth="1.7"
-                        strokeLinecap="round"
-                      />
-                    </svg>
+                    <PlusIcon size={13} />
                   </button>
                 </div>
 
@@ -268,6 +214,9 @@ export function ProjectSidebar() {
                         {visibleSessions.map((session) => {
                         const isSessionActive = session.id === displayActiveSessionId
                         const isMenuOpen = openMenuSession?.sessionId === session.id
+                        const sessionTurn = turns[session.id]
+                        const needsApproval = Boolean(sessionTurn?.permission || sessionTurn?.question)
+                        const isSessionLoading = Boolean(sessionTurn?.isStreaming && !needsApproval)
                         return (
                           <div
                             key={session.id}
@@ -317,6 +266,16 @@ export function ProjectSidebar() {
                                 </span>
                               )}
                             </span>
+                            {editingSessionId !== session.id && needsApproval && (
+                              <span className={styles.sessionApprovalBadge}>Needs approval</span>
+                            )}
+                            {editingSessionId !== session.id && isSessionLoading && (
+                              <span
+                                className={styles.sessionLoadingSpinner}
+                                role="status"
+                                aria-label="Generating response"
+                              />
+                            )}
                             <span
                               className={`${styles.sessionActions} ${
                                 isMenuOpen ? styles.menuOpen : ""
@@ -343,11 +302,7 @@ export function ProjectSidebar() {
                                   })
                                 }}
                               >
-                                <svg viewBox="0 0 16 16" fill="currentColor">
-                                  <circle cx="3.2" cy="8" r="1.25" />
-                                  <circle cx="8" cy="8" r="1.25" />
-                                  <circle cx="12.8" cy="8" r="1.25" />
-                                </svg>
+                                <MoreHorizontalIcon />
                               </button>
                             </span>
                           </div>
@@ -394,15 +349,7 @@ export function ProjectSidebar() {
               setOpenMenuSession(null)
             }}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M10.9 2.4a1.5 1.5 0 0 1 2.1 2.1L6.1 11.4l-3 .7.7-3zM9.8 3.4l2.8 2.8"
-                stroke="currentColor"
-                strokeWidth="1.35"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <EditIcon size={14} />
             <span>Rename</span>
           </button>
 
@@ -415,15 +362,7 @@ export function ProjectSidebar() {
               setPendingDeleteSessionId(targetId)
             }}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.5 8h5l.5-8M7 7v3.5M9 7v3.5"
-                stroke="currentColor"
-                strokeWidth="1.35"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <TrashIcon size={14} />
             <span>Delete</span>
           </button>
         </div>
@@ -431,8 +370,8 @@ export function ProjectSidebar() {
 
       {pendingDeleteSessionId && (
         <ConfirmModal
-          title="Delete chat"
-          message="Are you sure you want to delete this chat session?"
+          title={DESKTOP_MESSAGES.PROJECTS.DELETE_CHAT_TITLE}
+          message={DESKTOP_MESSAGES.PROJECTS.DELETE_CHAT_CONFIRM}
           confirmLabel="Delete"
           cancelLabel="Cancel"
           variant="danger"

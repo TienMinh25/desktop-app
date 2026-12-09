@@ -1,3 +1,4 @@
+import type { PromptImageAttachment } from "../../contracts/commands"
 import type { StoredContentPart } from "../../contracts/message-parts"
 import type { ChatToolDefinition, ResponseInputItem } from "../../domain/chat/types"
 import { loadAgentsMd, type AgentsMdEnvironment } from "./agents-md"
@@ -9,6 +10,7 @@ export interface TurnSnapshot {
   readonly projectId: number
   readonly model: string
   readonly prompt: string
+  readonly promptImages?: readonly PromptImageAttachment[]
   readonly tools: readonly ChatToolDefinition[]
   readonly instructions: readonly InstructionSection[]
   readonly history: readonly HistoryTurn[]
@@ -18,13 +20,13 @@ export interface LoadTurnSnapshotInput {
   projectId: number
   model: string
   prompt: string
+  promptImages?: readonly PromptImageAttachment[]
   history: readonly HistoryTurn[]
   tools?: readonly ChatToolDefinition[]
   workspacePath: string
   environment: AgentsMdEnvironment
   loadBlob: HydrateMediaOptions["loadBlob"]
   readFileBase64: HydrateMediaOptions["readFileBase64"]
-  mediaInput?: boolean
   now?: Date
   platform?: string
 }
@@ -74,7 +76,6 @@ export async function loadTurnSnapshot(input: LoadTurnSnapshotInput): Promise<Lo
     currentTurn: false,
     loadBlob: input.loadBlob,
     readFileBase64: input.readFileBase64,
-    mediaInput: input.mediaInput,
   })
   let offset = 0
   for (const group of contentGroups) {
@@ -90,6 +91,7 @@ export async function loadTurnSnapshot(input: LoadTurnSnapshotInput): Promise<Lo
     projectId: input.projectId,
     model: input.model,
     prompt: input.prompt,
+    ...(input.promptImages?.length ? { promptImages: structuredClone(input.promptImages) } : {}),
     tools: structuredClone(input.tools ?? []),
     instructions,
     history,

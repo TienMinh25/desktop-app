@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react"
 import type { McpConnectorItem } from "../../../../../../contracts/mcp-registry"
-import { MCP_SEARCH_CONFIG } from "../../../../constants"
+import { ChevronDownIcon, PlusIcon, SearchIcon } from "../../../../assets/icons"
+import { DESKTOP_MESSAGES, MCP_SEARCH_CONFIG } from "../../../../constants"
 import { useClickOutside } from "../../../../hooks/useClickOutside"
 import { toast, useCustomizeStore } from "../../../../stores"
 import { AddCustomConnectorModal } from "./connectors/AddCustomConnectorModal"
@@ -10,12 +11,11 @@ import styles from "./CustomizePanel.module.scss"
 import { SkillsTabView } from "./skills/SkillsTabView"
 import { LanguageServersTabView } from "./lsp/LanguageServersTabView"
 
-type MainTab = "skills" | "connectors" | "lsp"
 type ConnectorSubTab = "yours" | "discover"
 
 export function CustomizePanel() {
-  const initialTab = useCustomizeStore((state) => state.initialTab)
-  const [mainTab, setMainTab] = useState<MainTab>(initialTab)
+  const mainTab = useCustomizeStore((state) => state.initialTab)
+  const openCustomize = useCustomizeStore((state) => state.actions.openCustomize)
   const [subTab, setSubTab] = useState<ConnectorSubTab>("discover")
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
@@ -39,6 +39,10 @@ export function CustomizePanel() {
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const loadingCursorRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    setSelectedConnector(null)
+  }, [mainTab])
 
   useClickOutside(addMenuRef, () => setIsAddMenuOpen(false))
 
@@ -100,7 +104,7 @@ export function CustomizePanel() {
       setNextCursor(response.nextCursor)
     } catch (err) {
       loadingCursorRef.current = null
-      toast.error(err instanceof Error ? err.message : "Could not load more connectors")
+      toast.error(err instanceof Error ? err.message : DESKTOP_MESSAGES.CUSTOMIZE.LOAD_CONNECTORS_FAILED)
     } finally {
       setIsLoadingMore(false)
     }
@@ -164,10 +168,10 @@ export function CustomizePanel() {
     const exists = isConnectorAdded(connector.serverName)
     if (exists) {
       setYourItems((prev) => prev.filter((item) => item.serverName !== connector.serverName))
-      toast.info(`Removed ${connector.title} from your connectors`)
+      toast.info(DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_REMOVED(connector.title))
     } else {
       setYourItems((prev) => [connector, ...prev])
-      toast.success(`Connected ${connector.title}`)
+      toast.success(DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_CONNECTED(connector.title))
     }
   }
 
@@ -198,9 +202,9 @@ export function CustomizePanel() {
     setCustomName("")
     setCustomUrl("")
     setIsCustomModalOpen(false)
-    setMainTab("connectors")
+    openCustomize("connectors")
     setSubTab("yours")
-    toast.success(`Added custom connector "${trimmedName}"`)
+    toast.success(DESKTOP_MESSAGES.CUSTOMIZE.CUSTOM_CONNECTOR_ADDED(trimmedName))
   }
 
   const filteredYourItems = useMemo(() => {
@@ -239,45 +243,16 @@ export function CustomizePanel() {
         />
       ) : (
         <div className={styles.customizeInner}>
-          <h1 className={styles.pageTitle}>Customize</h1>
+          <h1 className={styles.pageTitle}>
+            {mainTab === "skills"
+              ? "Skills"
+              : mainTab === "lsp"
+                ? "Language Servers"
+                : "Connectors"}
+          </h1>
 
-          <div className={styles.toolbar}>
-            <div
-              className={styles.mainTabsViewport}
-              role="group"
-              aria-label="Customize sections"
-            >
-              <div className={styles.tabsGroup}>
-                <button
-                  type="button"
-                  className={`${styles.tabButton} ${mainTab === "skills" ? styles.activeTab : ""}`}
-                  onClick={() => setMainTab("skills")}
-                >
-                  Skills
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.tabButton} ${
-                    mainTab === "connectors" ? styles.activeTab : ""
-                  }`}
-                  onClick={() => setMainTab("connectors")}
-                >
-                  Connectors
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.tabButton} ${mainTab === "lsp" ? styles.activeTab : ""}`}
-                  onClick={() => {
-                    setSelectedConnector(null)
-                    setMainTab("lsp")
-                  }}
-                >
-                  Language Servers
-                </button>
-              </div>
-            </div>
-
-            {mainTab === "connectors" && (
+          {mainTab === "connectors" && (
+            <div className={styles.toolbar}>
               <div className={styles.connectorToolbar}>
                 <div className={styles.tabsGroup} role="group" aria-label="Connector views">
                   <button
@@ -298,15 +273,7 @@ export function CustomizePanel() {
 
                 <div className={styles.toolbarActions}>
                   <div className={styles.searchWrapper}>
-                    <svg className={styles.searchIcon} viewBox="0 0 16 16" fill="none">
-                      <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.4" />
-                      <path
-                        d="M10.5 10.5L14 14"
-                        stroke="currentColor"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                      />
-                    </svg>
+                    <SearchIcon className={styles.searchIcon} />
                     <input
                       className={styles.searchInput}
                       placeholder="Search"
@@ -321,24 +288,9 @@ export function CustomizePanel() {
                       className={styles.addButton}
                       onClick={() => setIsAddMenuOpen((prev) => !prev)}
                     >
-                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-                        <path
-                          d="M8 2.5v11M2.5 8h11"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                        />
-                      </svg>
+                      <PlusIcon size={12} />
                       <span>Add</span>
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-                        <path
-                          d="M4 6.5l4 4 4-4"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
+                      <ChevronDownIcon size={11} />
                     </button>
 
                     {isAddMenuOpen && (
@@ -351,14 +303,7 @@ export function CustomizePanel() {
                             setIsCustomModalOpen(true)
                           }}
                         >
-                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                            <path
-                              d="M8 3v10M3 8h10"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                            />
-                          </svg>
+                          <PlusIcon size={14} />
                           <span>Add custom connector</span>
                         </button>
                       </div>
@@ -366,8 +311,8 @@ export function CustomizePanel() {
                   </div>
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {mainTab === "skills" ? (
             <SkillsTabView />

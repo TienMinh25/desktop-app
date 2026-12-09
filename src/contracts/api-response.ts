@@ -25,7 +25,7 @@ export const ApiMetadataSchema = z.object({
 }).loose()
 
 export const ApiFieldErrorSchema = z.object({
-  field: z.string(),
+  field: z.string().optional(),
   message: z.string(),
 })
 

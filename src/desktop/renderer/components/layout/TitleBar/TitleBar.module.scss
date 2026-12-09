@@ -250,12 +250,31 @@
   }
 }
 
+.sidebarToggleBtn {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 0.12s ease, color 0.12s ease;
+
+  &:hover {
+    background: var(--item-hover-bg);
+    color: var(--text-primary);
+  }
+}
+
 .windowControls {
   display: flex;
   align-items: stretch;
   height: 100%;
   margin-right: -16px;
-  margin-left: 4px;
+  margin-left: auto;
   -webkit-app-region: no-drag;
 }
 

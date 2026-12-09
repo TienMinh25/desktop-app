@@ -1,3 +1,4 @@
+import { EditIcon, SendArrowIcon, TrashIcon } from "../../../../../assets/icons"
 import type { QueuedPromptItem } from "../../../../../stores"
 import styles from "../PromptBar.module.scss"
 
@@ -37,15 +38,7 @@ export function MessageQueueList({
                   aria-label="Send now"
                   onClick={() => onSendNow(item.requestId)}
                 >
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <path
-                      d="M8 12.5V3.5M4 7.5l4-4 4 4"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <SendArrowIcon size={13} />
                 </button>
                 <button
                   type="button"
@@ -54,15 +47,7 @@ export function MessageQueueList({
                   aria-label="Edit"
                   onClick={() => onEdit(item)}
                 >
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <path
-                      d="M11.2 2.6a1.4 1.4 0 0 1 2 2L6 11.8l-2.8.7.7-2.8 7.3-7.1Z"
-                      stroke="currentColor"
-                      strokeWidth="1.35"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <EditIcon size={13} />
                 </button>
                 <button
                   type="button"
@@ -71,15 +56,7 @@ export function MessageQueueList({
                   aria-label="Delete"
                   onClick={() => onDelete(item.requestId)}
                 >
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <path
-                      d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.5 8h5l.5-8M7 7v3.5M9 7v3.5"
-                      stroke="currentColor"
-                      strokeWidth="1.35"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <TrashIcon size={13} />
                 </button>
               </div>
             )}

@@ -93,41 +93,20 @@ it("refuses Office files with a text message without reading bytes", async () =>
     const filename = `report${ext}`
     await writeFile(join(testContext.context.workspacePath, filename), "placeholder")
     const prepared = await readTool.prepare!({ path: filename }, testContext.context)
-    const result = await readTool.execute({ path: filename }, { ...testContext.context, mediaInput: true }, prepared.data)
+    const result = await readTool.execute({ path: filename }, testContext.context, prepared.data)
     expect(result).toBe(`Reading ${ext} files is not supported yet. Convert the file to PDF or text first.`)
   }
   expect(bytes).not.toHaveBeenCalled()
   expect(textPage).not.toHaveBeenCalled()
 })
 
-it("refuses images and PDFs without reading bytes when mediaInput is false", async () => {
-  const bytes = spyOn(testContext.context.environment, "readFileBytes")
-  const textPage = spyOn(testContext.context.environment, "readTextFilePage")
-
+it("returns image and PDF data URLs", async () => {
   const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
   const pdfBytes = Buffer.from("%PDF-1.7\n")
   await writeFile(join(testContext.context.workspacePath, "chart.png"), pngBytes)
   await writeFile(join(testContext.context.workspacePath, "doc.pdf"), pdfBytes)
 
-  const pngPrepared = await readTool.prepare!({ path: "chart.png" }, testContext.context)
-  expect(await readTool.execute({ path: "chart.png" }, { ...testContext.context, mediaInput: false }, pngPrepared.data))
-    .toBe("The current model does not support reading PNG image files.")
-
-  const pdfPrepared = await readTool.prepare!({ path: "doc.pdf" }, testContext.context)
-  expect(await readTool.execute({ path: "doc.pdf" }, { ...testContext.context, mediaInput: false }, pdfPrepared.data))
-    .toBe("The current model does not support reading PDF document files.")
-
-  expect(bytes).not.toHaveBeenCalled()
-  expect(textPage).not.toHaveBeenCalled()
-})
-
-it("returns image and PDF data URLs when mediaInput is true", async () => {
-  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
-  const pdfBytes = Buffer.from("%PDF-1.7\n")
-  await writeFile(join(testContext.context.workspacePath, "chart.png"), pngBytes)
-  await writeFile(join(testContext.context.workspacePath, "doc.pdf"), pdfBytes)
-
-  const mediaContext = { ...testContext.context, mediaInput: true }
+  const mediaContext = testContext.context
   const pngPrepared = await readTool.prepare!({ path: "chart.png" }, mediaContext)
   expect(await readTool.execute({ path: "chart.png" }, mediaContext, pngPrepared.data)).toEqual([
     { type: "input_text", text: "Read file: chart.png (PNG image)." },
@@ -139,4 +118,14 @@ it("returns image and PDF data URLs when mediaInput is true", async () => {
     { type: "input_text", text: "Read file: doc.pdf (PDF document)." },
     { type: "input_file", filename: "doc.pdf", file_data: `data:application/pdf;base64,${pdfBytes.toString("base64")}` },
   ])
+
+  await writeFile(join(testContext.context.workspacePath, "preamble.pdf"), Buffer.from("junk\n%PDF-1.7\n"))
+  const preambleRun = readTool.prepare!({ path: "preamble.pdf" }, mediaContext)
+    .then((prepared) => readTool.execute({ path: "preamble.pdf" }, mediaContext, prepared.data))
+  await expect(preambleRun).rejects.toThrow("File content does not match the .pdf extension")
+  // 0xA5 = "%" with the high bit set; an ASCII decode would wrongly read it as "%"
+  await writeFile(join(testContext.context.workspacePath, "highbit.pdf"), Buffer.from([0xa5, ...Buffer.from("PDF-1.7\n")]))
+  const highBitRun = readTool.prepare!({ path: "highbit.pdf" }, mediaContext)
+    .then((prepared) => readTool.execute({ path: "highbit.pdf" }, mediaContext, prepared.data))
+  await expect(highBitRun).rejects.toThrow("File content does not match the .pdf extension")
 })

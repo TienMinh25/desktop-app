@@ -23,6 +23,8 @@ export async function fetchModelCatalog(http: BackendHttpClient): Promise<ModelC
         .filter((model) => model.is_enable)
         .sort((a, b) => a.sort_order - b.sort_order)
         .map((model) => ({
+          id: model.id,
+          capabilities: model.capabilities,
           modelName: model.model_name,
           providerKey: provider.provider_key,
           protocol: provider.protocol,

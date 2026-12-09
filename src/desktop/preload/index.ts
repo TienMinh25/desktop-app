@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron"
+import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import type { McpConnectorItem, McpListServersParams, McpListServersResponse } from "../../contracts/mcp-registry"
@@ -37,13 +37,34 @@ contextBridge.exposeInMainWorld("desktop", {
   minimizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_MINIMIZE),
   maximizeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_MAXIMIZE),
   closeWindow: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_CLOSE),
+  isWindowMaximized: (): Promise<boolean> => invokeChannel(IPC_CHANNELS.WINDOW_IS_MAXIMIZED),
+  subscribeWindowMaximized: (listener: (isMaximized: boolean) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, isMaximized: boolean) => listener(isMaximized)
+    ipcRenderer.on(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, handler)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, handler)
+  },
   selectFolder: (): Promise<{ name: string; path: string } | null> =>
     invokeChannel(IPC_CHANNELS.SELECT_FOLDER),
+  selectFiles: (): Promise<string[]> =>
+    invokeChannel(IPC_CHANNELS.SELECT_FILES),
+  readImageFile: (
+    filePath: string,
+    workspacePath?: string | null,
+  ): Promise<{ name: string; mimeType: string; dataUrl: string } | null> =>
+    invokeChannel(IPC_CHANNELS.READ_IMAGE_FILE, filePath, workspacePath ?? null),
+  saveImage: (
+    src: string,
+    name?: string,
+  ): Promise<{ ok: boolean; canceled?: boolean; filePath?: string }> =>
+    invokeChannel(IPC_CHANNELS.SAVE_IMAGE, src, name),
+  getHomeFolder: (): Promise<{ name: string; path: string }> =>
+    invokeChannel(IPC_CHANNELS.GET_HOME_FOLDER),
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   getAuthState: (): Promise<AuthState> => invokeChannel(IPC_CHANNELS.AUTH_GET_STATE),
   login: (username: string, password: string): Promise<AuthState> =>
     invokeChannel(IPC_CHANNELS.AUTH_LOGIN, { username, password }),
-  logout: (): Promise<{ remoteLogoutSucceeded: boolean }> =>
-    invokeChannel(IPC_CHANNELS.AUTH_LOGOUT),
+  logout: (options?: { force?: boolean }): Promise<{ remoteLogoutSucceeded: boolean }> =>
+    invokeChannel(IPC_CHANNELS.AUTH_LOGOUT, options),
   getConsentStatus: (language = "en"): Promise<ConsentStatusData> =>
     invokeChannel(IPC_CHANNELS.CONSENTS_GET_STATUS, language),
   getActiveTerms: (params?: { language?: string; type?: "mandatory" | "optional" }): Promise<ActiveTerm[]> =>
@@ -100,6 +121,15 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.SESSIONS_HISTORY, sessionId),
   openMediaPath: (filePath: string): Promise<OpenMediaPathResult> =>
     invokeChannel(IPC_CHANNELS.MEDIA_OPEN_PATH, filePath),
+  openLocalFile: (filePath: string, workspacePath?: string | null): Promise<OpenMediaPathResult | { ok: true; revealed: true }> =>
+    invokeChannel(IPC_CHANNELS.SHELL_OPEN_LOCAL_FILE, filePath, workspacePath ?? null),
+  searchWorkspaceFiles: (workspacePath: string, query: string): Promise<Array<{ path: string; name: string; dir: string }>> =>
+    invokeChannel(IPC_CHANNELS.WORKSPACE_SEARCH_FILES, workspacePath, query),
+  listWorkspaceEntries: (
+    workspacePath: string,
+    subDir?: string,
+  ): Promise<Array<{ path: string; name: string; dir: string; kind: "file" | "folder"; mtimeMs: number }>> =>
+    invokeChannel(IPC_CHANNELS.WORKSPACE_LIST_ENTRIES, workspacePath, subDir ?? ""),
   searchSidebar: (query: string): Promise<SidebarSearchResult> =>
     invokeChannel(IPC_CHANNELS.SIDEBAR_SEARCH, query),
   subscribeProjectsChanged: (listener: (result: ProjectsListResult) => void): (() => void) => {

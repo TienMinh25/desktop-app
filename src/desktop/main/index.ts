@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, isAbsolute, join } from "node:path"
 import { mkdir } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, protocol, screen, shell, utilityProcess, type NativeImage, type UtilityProcess } from "electron"
@@ -27,12 +27,14 @@ import { getSystemDispatcher } from "../../infrastructure/http/system-ca"
 import { BackendHttpClient } from "../../infrastructure/http/backend-http-client"
 import { registerIpcHandler, setLogForwarder, type ForwardedLogEntry } from "../../infrastructure/logging/logger"
 import { createSession, deleteSession, isSessionInAssignedProject, listProjects, listSessions, renameSession, searchSidebar, syncProjects } from "./project-session-store"
-import { MEDIA_PROTOCOL_SCHEME, openAllowedMediaPath, parseMediaProtocolUrl, readReferencedMediaBlob } from "./media-store"
+import { MEDIA_PROTOCOL_SCHEME, openAllowedMediaPath, openLocalFilePath, parseMediaProtocolUrl, readReferencedMediaBlob } from "./media-store"
+import { listWorkspaceEntries, searchWorkspaceFiles } from "./workspace-files"
 import { listSessionHistory } from "./message-store"
 import { PROJECT_SYNC_INTERVAL_MS } from "../constants/projectSync"
 import { migrate, openDb, type Db } from "../../infrastructure/db/sqlite"
+import { accountDbPath, accountDirectory } from "../../infrastructure/account-directory"
 import { fetchProjects } from "../../domain/projects/projects-client"
-import { createModelCatalogLoader } from "./model-catalog-loader"
+import type { ModelCatalogResult } from "../../contracts/model-catalog"
 import type { ProjectsListResult, RemovedProject } from "../../contracts/projects"
 
 getSystemDispatcher()
@@ -192,9 +194,46 @@ function getDb(): Db {
     return db
 }
 
+// ~/.ccodex/<ldap> of the signed-in account, null while signed out
+let accountDir: string | null = null
+let accountSwitch: Promise<void> = Promise.resolve()
+
 function closeDb() {
     db?.close()
     db = null
+}
+
+// Opens the signed-in account's DB and settings, null closes them on sign-out. The harness holds the old
+// DB and skills open, so it stops first and the next prompt forks it on the new account's directory
+function switchAccount(username: string | null): Promise<void> {
+    const run = accountSwitch.then(async () => {
+        const nextDir = username ? accountDirectory(username) : null
+        if (nextDir === accountDir) return
+        await harness.stop()
+        if (projectSyncTimer) {
+            clearTimeout(projectSyncTimer)
+            projectSyncTimer = null
+        }
+        // A running sync finishes on the DB it started with
+        await projectSyncRun
+        projectSync = { syncedAt: null, error: null }
+        closeDb()
+        lspSettingsStore = null
+        accountDir = null
+        if (!nextDir) return
+        const next = openDb(accountDbPath(nextDir))
+        try {
+            migrate(next)
+        } catch (error) {
+            next.close()
+            throw error
+        }
+        db = next
+        lspSettingsStore = new LspSettingsStore(nextDir, process.env, process.platform, app.getPath("home"))
+        accountDir = nextDir
+    })
+    accountSwitch = run.catch(() => {})
+    return run
 }
 
 // One job for every trigger: sign-in (projects:list, after login or a restored session), every
@@ -213,6 +252,7 @@ function syncProjectsInBackground(): Promise<void> {
             removed = syncProjects(getDb(), await fetchProjects(getProjectsHttp()))
             projectSync = { syncedAt: Date.now(), error: null }
         } catch (cause) {
+            if (!(await getAuthService().getAuthState()).authenticated) return
             projectSync = { ...projectSync, error: cause instanceof Error ? cause.message : String(cause) }
         } finally {
             projectSyncRun = null
@@ -260,8 +300,6 @@ function requireTrustedSender(event: Electron.IpcMainInvokeEvent) {
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted IPC sender")
 }
 
-const loadModelCatalog = createModelCatalogLoader(() => fetchModelCatalog(getProjectsHttp()))
-
 // Returns the cached list at once, the fresh list arrives as projects:changed
 registerIpcHandler(ipcMain, IPC_CHANNELS.PROJECTS_LIST, async (event) => {
     requireTrustedSender(event)
@@ -272,7 +310,11 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.PROJECTS_LIST, async (event) => {
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.MODEL_CATALOG_LIST, async (event) => {
     requireTrustedSender(event)
-    return await loadModelCatalog()
+    try {
+        return { models: await fetchModelCatalog(getProjectsHttp()), error: null } satisfies ModelCatalogResult
+    } catch (cause) {
+        return { models: [], error: (cause instanceof Error && cause.message) || "Failed to load model catalog" } satisfies ModelCatalogResult
+    }
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_LIST, async (event, projectId: unknown) => {
     requireTrustedSender(event)
@@ -297,6 +339,25 @@ ipcMain.handle(IPC_CHANNELS.SESSIONS_HISTORY, async (event, sessionId: unknown) 
 ipcMain.handle(IPC_CHANNELS.MEDIA_OPEN_PATH, async (event, filePath: unknown) => {
     requireTrustedSender(event)
     return openAllowedMediaPath(getDb(), filePath, (targetPath) => shell.openPath(targetPath))
+})
+ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_LOCAL_FILE, async (event, filePath: unknown, workspacePath?: unknown) => {
+    requireTrustedSender(event)
+    return openLocalFilePath(
+        filePath,
+        workspacePath,
+        (targetPath) => shell.openPath(targetPath),
+        (targetPath) => shell.showItemInFolder(targetPath),
+    )
+})
+ipcMain.handle(IPC_CHANNELS.WORKSPACE_SEARCH_FILES, async (event, workspacePath: unknown, query: unknown) => {
+    requireTrustedSender(event)
+    const targetPath = typeof workspacePath === "string" && workspacePath.trim() ? workspacePath : app.getPath("home")
+    return searchWorkspaceFiles(targetPath, query)
+})
+ipcMain.handle(IPC_CHANNELS.WORKSPACE_LIST_ENTRIES, async (event, workspacePath: unknown, subDir: unknown) => {
+    requireTrustedSender(event)
+    const targetPath = typeof workspacePath === "string" && workspacePath.trim() ? workspacePath : app.getPath("home")
+    return listWorkspaceEntries(targetPath, subDir)
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SIDEBAR_SEARCH, async (event, query: unknown) => {
     requireTrustedSender(event)
@@ -379,10 +440,10 @@ function broadcastHarnessEvent(event: HarnessEvent) {
 
 function forkHarnessProcess(): UtilityProcess {
     if (quitState !== "running") throw new Error("The app is shutting down.")
+    if (!accountDir) throw new Error("Sign in before starting the harness.")
     const entryPath = fileURLToPath(new URL("./harness-server.js", import.meta.url))
-    return utilityProcess.fork(entryPath, [], {
+    return utilityProcess.fork(entryPath, [`--account-dir=${accountDir}`], {
         serviceName: "Ccodex Harness",
-        env: { ...process.env, CCODEX_DB_PATH: join(ccodexDirectory, "ccodex.db") },
     })
 }
 
@@ -446,7 +507,8 @@ ipcMain.on(IPC_CHANNELS.QUESTION_RESPONSE, (event, response: unknown) => {
 // The window opens even when the harness fails, a prompt then retries the start and reports the error
 async function openMainWindow() {
     try {
-        await harness.ensure()
+        // Signed out there is no account directory yet, the first prompt after sign-in starts the harness
+        if (accountDir) await harness.ensure()
     } catch (error) {
         console.error("Could not start the harness:", error)
     }
@@ -482,6 +544,7 @@ function createWindow() {
         minWidth: 960,
         minHeight: 600,
         frame: false,
+        fullscreenable: true,
         title: "C-CodeX Desktop",
         ...(icon ? { icon } : {}),
         autoHideMenuBar: true,
@@ -495,6 +558,12 @@ function createWindow() {
     if (icon) {
         window.setIcon(icon)
     }
+    window.on("maximize", () => {
+        if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, true)
+    })
+    window.on("unmaximize", () => {
+        if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, false)
+    })
     window.on("closed", () => {
         if (logWindow && !logWindow.isDestroyed()) {
             logWindow.close()
@@ -561,6 +630,10 @@ ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, (event) => {
 ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return
+    if (process.platform === "darwin") {
+        win.setFullScreen(!win.isFullScreen())
+        return
+    }
     if (win.isMaximized()) {
         win.unmaximize()
     } else {
@@ -569,6 +642,9 @@ ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, (event) => {
 })
 ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
     BrowserWindow.fromWebContents(event.sender)?.close()
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.WINDOW_IS_MAXIMIZED, (event) => {
+    return Boolean(BrowserWindow.fromWebContents(event.sender)?.isMaximized())
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SELECT_FOLDER, async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -584,6 +660,119 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.SELECT_FOLDER, async (event) => {
         path: folderPath,
     }
 })
+registerIpcHandler(ipcMain, IPC_CHANNELS.SELECT_FILES, async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const properties: Array<"openFile" | "openDirectory" | "multiSelections"> =
+        process.platform === "darwin"
+            ? ["openFile", "openDirectory", "multiSelections"]
+            : ["openFile", "multiSelections"]
+    const result = win
+        ? await dialog.showOpenDialog(win, { properties })
+        : await dialog.showOpenDialog({ properties })
+    if (result.canceled || result.filePaths.length === 0) {
+        return []
+    }
+    return result.filePaths
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.GET_HOME_FOLDER, () => {
+    const homePath = app.getPath("home")
+    return {
+        name: basename(homePath) || homePath,
+        path: homePath,
+    }
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.READ_IMAGE_FILE, async (event, rawPath: unknown, workspacePath?: unknown) => {
+    requireTrustedSender(event)
+    if (typeof rawPath !== "string" || !rawPath.trim()) return null
+    const baseDir = typeof workspacePath === "string" && workspacePath.trim() ? workspacePath.trim() : app.getPath("home")
+    const targetPath = isAbsolute(rawPath) ? rawPath : join(baseDir, rawPath)
+    const lower = targetPath.toLowerCase()
+    const mime = lower.endsWith(".png")
+        ? "image/png"
+        : lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+            ? "image/jpeg"
+            : lower.endsWith(".gif")
+                ? "image/gif"
+                : lower.endsWith(".webp")
+                    ? "image/webp"
+                    : lower.endsWith(".svg")
+                        ? "image/svg+xml"
+                        : null
+    if (!mime) return null
+    const { readFile, stat } = await import("node:fs/promises")
+    const info = await stat(targetPath)
+    if (!info.isFile() || info.size > 20 * 1024 * 1024) return null
+    const buf = await readFile(targetPath)
+    return {
+        name: basename(targetPath) || "image",
+        mimeType: mime,
+        dataUrl: `data:${mime};base64,${buf.toString("base64")}`,
+    }
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.SAVE_IMAGE, async (event, rawSrc: unknown, rawName?: unknown) => {
+    requireTrustedSender(event)
+    if (typeof rawSrc !== "string" || !rawSrc.trim()) return { ok: false }
+
+    const src = rawSrc.trim()
+    let buffer: Buffer | null = null
+    let defaultExt = "png"
+
+    const mimeToExt = (mime: string) => {
+        const lower = mime.toLowerCase()
+        if (lower.includes("jpeg") || lower.includes("jpg")) return "jpg"
+        if (lower.includes("webp")) return "webp"
+        if (lower.includes("gif")) return "gif"
+        if (lower.includes("svg")) return "svg"
+        return "png"
+    }
+
+    if (src.startsWith("data:")) {
+        const commaIdx = src.indexOf(",")
+        if (commaIdx > 5) {
+            const meta = src.slice(5, commaIdx)
+            const payload = src.slice(commaIdx + 1)
+            const mime = meta.split(";")[0] ?? "image/png"
+            defaultExt = mimeToExt(mime)
+            buffer = meta.includes(";base64")
+                ? Buffer.from(payload, "base64")
+                : Buffer.from(decodeURIComponent(payload), "utf8")
+        }
+    } else {
+        const sha256 = parseMediaProtocolUrl(src)
+        if (sha256) {
+            const blob = db ? readReferencedMediaBlob(db, sha256) : null
+            if (blob) {
+                buffer = Buffer.from(blob.data)
+                defaultExt = mimeToExt(blob.mime)
+            }
+        } else if (/^https?:\/\//i.test(src)) {
+            const response = await fetch(src)
+            if (response.ok) {
+                defaultExt = mimeToExt(response.headers.get("content-type") ?? "")
+                buffer = Buffer.from(await response.arrayBuffer())
+            }
+        }
+    }
+
+    if (!buffer) return { ok: false }
+
+    const rawBase = typeof rawName === "string" && rawName.trim() ? basename(rawName.trim()) : `image.${defaultExt}`
+    const sanitizedBase = rawBase.replace(/[<>:"/\\|?*]+/g, "_") || `image.${defaultExt}`
+    const defaultName = /\.[a-z0-9]+$/i.test(sanitizedBase) ? sanitizedBase : `${sanitizedBase}.${defaultExt}`
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined
+    const dialogOpts = {
+        defaultPath: join(app.getPath("downloads"), defaultName),
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"] }],
+    }
+    const result = owner
+        ? await dialog.showSaveDialog(owner, dialogOpts)
+        : await dialog.showSaveDialog(dialogOpts)
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+
+    const { writeFile } = await import("node:fs/promises")
+    await writeFile(result.filePath, buffer)
+    return { ok: true, filePath: result.filePath }
+})
 registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_GET_STATE, async (event) => {
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted authentication request")
     return await getAuthService().getAuthState()
@@ -593,12 +782,20 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGIN, async (event, value: unknow
     const parsed = AuthCredentialsSchema.safeParse(value)
     if (!parsed.success) throw new Error("Username and password are required")
     const state = await getAuthService().login(parsed.data.username, parsed.data.password)
+    await switchAccount(state.username)
     broadcastAuthState(state)
     return state
 }, { logArgs: false })
-registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGOUT, async (event) => {
+registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGOUT, async (event, options?: unknown) => {
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted authentication request")
-    return await getAuthService().logout()
+    const force =
+        typeof options === "object" &&
+        options !== null &&
+        "force" in options &&
+        (options as { force?: unknown }).force === true
+    const result = await getAuthService().logout(force ? { force: true } : undefined)
+    await switchAccount(null)
+    return result
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.CONSENTS_GET_STATUS, async (event, language?: unknown) => {
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted consent request")
@@ -699,7 +896,6 @@ app.whenReady().then(async () => {
     if (!hasSingleInstanceLock || quitState !== "running") return
     await mkdir(ccodexDirectory, { recursive: true })
     if (quitState !== "running") return
-    lspSettingsStore = new LspSettingsStore(ccodexDirectory, process.env, process.platform, app.getPath("home"))
     authService = new AuthService(
         new AuthSessionStore(ccodexDirectory),
         () => broadcastAuthState({ authenticated: false, username: null }),
@@ -707,8 +903,8 @@ app.whenReady().then(async () => {
     )
     projectsHttp = new BackendHttpClient(envConfig.BACKEND_HOST, authService)
     try {
-        db = openDb(ccodexDirectory)
-        migrate(db, join(ccodexDirectory, "backups"))
+        const restored = await authService.getAuthState()
+        if (restored.authenticated) await switchAccount(restored.username)
     } catch (error) {
         dialog.showErrorBox("Cannot open local data", error instanceof Error ? error.message : String(error))
         app.quit()

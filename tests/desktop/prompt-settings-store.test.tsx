@@ -9,6 +9,7 @@ import {
 } from "../../src/desktop/renderer/stores/workspace/prompt-settings.store"
 
 const CLAUDE: ModelCatalogEntry = {
+  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
   modelName: "claude-sonnet",
   providerKey: "anthropic-main",
   protocol: "anthropic",
@@ -17,6 +18,7 @@ const CLAUDE: ModelCatalogEntry = {
 }
 
 const GPT: ModelCatalogEntry = {
+  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
   modelName: "gpt-5",
   providerKey: "openai-main",
   protocol: "openai-compatible",
@@ -44,14 +46,14 @@ function withDesktopMock(
 
 test("loadModelCatalog selects the first catalog model when the stored model is missing", async () => {
   await withDesktopMock(
-    async () => ({ models: [CLAUDE, GPT], error: null }),
+    async () => ({ models: [CLAUDE, { ...GPT, modelName: "deepseek-flash" }], error: null }),
     async () => {
       usePromptSettingsStore.setState({ selectedModel: "legacy-missing-model" })
       await usePromptSettingsStore.getState().actions.loadModelCatalog()
 
       const state = usePromptSettingsStore.getState()
       expect(state.selectedModel).toBe("claude-sonnet")
-      expect(state.models).toEqual([CLAUDE, GPT])
+      expect(state.models).toEqual([CLAUDE, { ...GPT, modelName: "deepseek-flash" }])
       expect(state.catalogError).toBeNull()
     },
   )
@@ -69,7 +71,7 @@ test("loadModelCatalog preserves the stored model when it exists in the catalog"
   )
 })
 
-test("catalog load failure blocks prompt sending and picker shows error message until retry succeeds", async () => {
+test("catalog load failure blocks prompt sending and shows the error, a later load clears it", async () => {
   let attempt = 0
   await withDesktopMock(
     async () => {
@@ -92,10 +94,10 @@ test("catalog load failure blocks prompt sending and picker shows error message 
           catalogError={failedState.catalogError}
           onSelectModel={() => {}}
           onSelectEffort={() => {}}
-          onRetryCatalog={() => {}}
         />,
       )
       expect(html).toContain(MODEL_CATALOG_ERROR_MESSAGE)
+      expect(html).not.toContain("Retry")
 
       await usePromptSettingsStore.getState().actions.loadModelCatalog()
       const recoveredState = usePromptSettingsStore.getState()

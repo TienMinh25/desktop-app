@@ -1,4 +1,5 @@
 import { decodeParts, isMediaRefPart, type StoredMessagePart } from "../../contracts/message-parts"
+import { formatToolDetailFromArgs } from "../utils/tool-detail"
 import type {
   SessionHistoryMedia,
   SessionHistoryToolCall,
@@ -72,7 +73,13 @@ function buildTurn(sessionId: string, first: MessageRow, next: MessageRow | null
     } else if (part.type === "message" && part.role === "assistant") {
       extractContentText(part.content, "output_text", textChunks)
     } else if (part.type === "function_call" && typeof part.call_id === "string" && typeof part.name === "string") {
-      const call: SessionHistoryToolCall = { callId: part.call_id, name: part.name, status: "pending" }
+      const detail = formatToolDetailFromArgs(part.name, typeof part.arguments === "string" ? part.arguments : undefined)
+      const call: SessionHistoryToolCall = {
+        callId: part.call_id,
+        name: part.name,
+        status: "pending",
+        ...(detail ? { detail } : {}),
+      }
       toolCalls.push(call)
       toolCallsById.set(call.callId, call)
     } else if (part.type === "function_call_output" && typeof part.call_id === "string") {
@@ -81,14 +88,16 @@ function buildTurn(sessionId: string, first: MessageRow, next: MessageRow | null
     }
   }
 
+  const userMedia: SessionHistoryMedia[] = []
   const media: SessionHistoryMedia[] = []
-  collectMedia(userParts, media)
+  collectMedia(userParts, userMedia)
   collectMedia(assistantParts, media)
 
   return {
     ...identity,
     state: unreadable ? "failed" : assistant?.state ?? null,
     prompt: extractUserText(userParts),
+    ...(userMedia.length > 0 ? { userMedia } : {}),
     assistantText: textChunks.join(""),
     toolCalls,
     media,

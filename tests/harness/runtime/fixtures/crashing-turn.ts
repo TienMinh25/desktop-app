@@ -46,7 +46,7 @@ const runtime = new HarnessRuntime({
   createExecutionEnvironment: (path) => new LocalExecutionEnvironment(path),
   createChatModel: () => ({
     async *stream() {
-      yield { type: "response.output-items", items: ["one", "two"].map((id) => ({
+      yield { type: "response.completed", finish_reason: "tool_calls", output: ["one", "two"].map((id) => ({
         type: "function_call", id: "fc-" + id, call_id: id, name: "record", arguments: JSON.stringify({ id }),
       })) }
     },
@@ -55,5 +55,5 @@ const runtime = new HarnessRuntime({
     if (event.type === "chat.failed") throw new Error(event.message)
   },
 })
-runtime.submit({ type: "chat.submit", sessionId: "s1", requestId: "first", model: "test",
+runtime.submit({ type: "chat.submit", modelId: 1, sessionId: "s1", requestId: "first", model: "test",
   workspacePath: dir, prompt: "Record both calls", approvalMode: "manual" })

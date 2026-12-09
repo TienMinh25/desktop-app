@@ -372,7 +372,7 @@ Hiện app tạo `~/.ccodex` trong home. Đề xuất là giữ folder này cho 
 | Loại dữ liệu | Đề xuất nơi lưu | Ví dụ |
 |---|---|---|
 | App database | Electron `app.getPath('userData')/ccodex/` | sessions, messages, settings |
-| User-managed skills | `~/.ccodex/skills/` | `review/SKILL.md` |
+| User-managed skills | `~/.ccodex/<ldap>/skills/` | `review/SKILL.md` |
 | Project source | Folder người dùng chọn | `/Users/tienminh/code/my-project` |
 | Credentials | OS Keychain/Credential Manager/secret service | Refresh/access token reference |
 | Cache/log/temp | Thư mục cache/log riêng, có thể dọn | Download hoặc log xoay vòng |
@@ -386,7 +386,7 @@ macOS:   ~/Library/Application Support/<App Name>/ccodex/ccodex.sqlite
 Windows: %APPDATA%/<App Name>/ccodex/ccodex.sqlite
 Linux:   ~/.config/<App Name>/ccodex/ccodex.sqlite
 
-Home:    ~/.ccodex/skills/<skill-name>/SKILL.md
+Home:    ~/.ccodex/<ldap>/skills/<skill-name>/SKILL.md
 Project: /Users/<user>/code/<project>/...  # không copy vào database
 ```
 

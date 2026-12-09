@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent } from "react"
 import type { ModelCatalogEntry } from "../../../../../../../contracts/model-catalog"
+import { ChevronDownIcon, ChevronRightIcon } from "../../../../../assets/icons"
 import {
   PROMPT_SLIDER_CONFIG,
   REASONING_EFFORTS,
@@ -22,7 +23,6 @@ interface ModelEffortSelectorProps {
   catalogError: string | null
   onSelectModel: (model: string) => void
   onSelectEffort: (effort: ReasoningEffort) => void
-  onRetryCatalog: () => void
 }
 
 export function ModelEffortSelector({
@@ -33,7 +33,6 @@ export function ModelEffortSelector({
   catalogError,
   onSelectModel,
   onSelectEffort,
-  onRetryCatalog,
 }: ModelEffortSelectorProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<ModelPopoverTab>("effort")
@@ -83,9 +82,7 @@ export function ModelEffortSelector({
       >
         <span>{triggerModelLabel}</span>
         <span className={styles.selectedEffortBadge}>{selectedEffort}</span>
-        <svg width="10" height="10" viewBox="0 0 16 16" fill="none" className={styles.chevronIcon}>
-          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
+        <ChevronDownIcon size={10} className={styles.chevronIcon} />
       </button>
 
       {isOpen && (
@@ -103,21 +100,7 @@ export function ModelEffortSelector({
                 >
                   <span className={styles.popoverModelName}>{triggerModelLabel}</span>
                   <span className={styles.popoverEffortName}>{selectedEffort}</span>
-                  <svg
-                    width="11"
-                    height="11"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    className={styles.popoverChevronIcon}
-                  >
-                    <path
-                      d="M6 4l4 4-4 4"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <ChevronRightIcon size={11} className={styles.popoverChevronIcon} />
                 </button>
               </div>
 
@@ -172,32 +155,12 @@ export function ModelEffortSelector({
               {catalogError ? (
                 <div className={styles.modelCatalogStatus} role="alert">
                   <span>{MODEL_CATALOG_ERROR_MESSAGE}</span>
-                  <button
-                    type="button"
-                    className={styles.modelRetryButton}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onRetryCatalog()
-                    }}
-                  >
-                    Retry
-                  </button>
                 </div>
               ) : isCatalogLoading && models.length === 0 ? (
                 <div className={styles.modelListSubtitle}>Loading the model list...</div>
               ) : models.length === 0 ? (
                 <div className={styles.modelCatalogStatus}>
                   <span>No model available</span>
-                  <button
-                    type="button"
-                    className={styles.modelRetryButton}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onRetryCatalog()
-                    }}
-                  >
-                    Retry
-                  </button>
                 </div>
               ) : (
                 <>

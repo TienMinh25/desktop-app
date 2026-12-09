@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { LspCustomServer, LspServerStatus, LspSettings } from "../../../../../../../contracts/lsp"
+import { DESKTOP_MESSAGES } from "../../../../../constants"
 import { toast, useCustomizeStore } from "../../../../../stores"
 import { AddCustomLspServerModal } from "./AddCustomLspServerModal"
 import styles from "./LanguageServersTabView.module.scss"
@@ -35,7 +36,7 @@ export function LanguageServersTabView() {
     try {
       applyStatuses(await window.desktop.listLspServers())
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Could not load language servers")
+      setError(loadError instanceof Error ? loadError.message : DESKTOP_MESSAGES.CUSTOMIZE.LSP_LOAD_FAILED)
     } finally {
       setIsLoading(false)
     }
@@ -52,7 +53,7 @@ export function LanguageServersTabView() {
       void useCustomizeStore.getState().actions.refreshLspStatus()
       if (successMessage) toast.success(successMessage)
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save language-server settings")
+      setError(saveError instanceof Error ? saveError.message : DESKTOP_MESSAGES.CUSTOMIZE.LSP_SAVE_FAILED)
       throw saveError
     } finally {
       setIsSaving(false)
@@ -65,9 +66,9 @@ export function LanguageServersTabView() {
     try {
       applyStatuses(await window.desktop.rescanLspServers())
       void useCustomizeStore.getState().actions.refreshLspStatus()
-      toast.info("Language servers checked again")
+      toast.info(DESKTOP_MESSAGES.CUSTOMIZE.LSP_RECHECKED)
     } catch (scanError) {
-      setError(scanError instanceof Error ? scanError.message : "Could not check language servers")
+      setError(scanError instanceof Error ? scanError.message : DESKTOP_MESSAGES.CUSTOMIZE.LSP_CHECK_FAILED)
     } finally {
       setIsSaving(false)
     }
@@ -75,7 +76,7 @@ export function LanguageServersTabView() {
 
   async function toggleServer(server: LspServerStatus, enabled: boolean) {
     const next = { ...settings, profiles: { ...settings.profiles, [server.id]: { ...settings.profiles[server.id], enabled } } }
-    try { await saveSettings(next, enabled ? `${server.language} language server enabled` : `${server.language} language server disabled`) } catch { /* Error is shown in the page. */ }
+    try { await saveSettings(next, DESKTOP_MESSAGES.CUSTOMIZE.LSP_SERVER_TOGGLED(server.language, enabled)) } catch { /* Error is shown in the page. */ }
   }
 
   async function saveCommand(server: LspServerStatus) {
@@ -85,32 +86,32 @@ export function LanguageServersTabView() {
       ...current,
       ...(commandOverride && commandOverride !== server.command ? { commandOverride } : { commandOverride: undefined }),
     } }
-    try { await saveSettings({ ...settings, profiles }, `Saved executable path for ${server.language}`) } catch { /* Error is shown in the page. */ }
+    try { await saveSettings({ ...settings, profiles }, DESKTOP_MESSAGES.CUSTOMIZE.LSP_COMMAND_SAVED(server.language)) } catch { /* Error is shown in the page. */ }
   }
 
   async function clearCommandOverride(server: LspServerStatus) {
     const current = settings.profiles[server.id] ?? { enabled: server.requestedEnabled }
     const profiles = { ...settings.profiles, [server.id]: { ...current, commandOverride: undefined } }
-    try { await saveSettings({ ...settings, profiles }, `Using detected executable for ${server.language}`) } catch { /* Error is shown in the page. */ }
+    try { await saveSettings({ ...settings, profiles }, DESKTOP_MESSAGES.CUSTOMIZE.LSP_COMMAND_RESET(server.language)) } catch { /* Error is shown in the page. */ }
   }
 
   async function saveCustomServer(server: LspCustomServer) {
     const customServers = [...settings.customServers.filter((item) => item.id !== server.id), server]
-    await saveSettings({ ...settings, customServers }, `${server.language} server saved`)
+    await saveSettings({ ...settings, customServers }, DESKTOP_MESSAGES.CUSTOMIZE.LSP_CUSTOM_SAVED(server.language))
     setEditingServer(undefined)
     setIsAddingServer(false)
   }
 
   async function removeCustomServer(serverId: string) {
-    try { await saveSettings({ ...settings, customServers: settings.customServers.filter((server) => server.id !== serverId) }, "Custom language server removed") } catch { /* Error is shown in the page. */ }
+    try { await saveSettings({ ...settings, customServers: settings.customServers.filter((server) => server.id !== serverId) }, DESKTOP_MESSAGES.CUSTOMIZE.LSP_CUSTOM_REMOVED) } catch { /* Error is shown in the page. */ }
   }
 
   async function openGuide(serverId: string) {
     try {
       const result = await window.desktop.openLspGuide(serverId)
-      if (!result.opened) setError("Could not open this language-server guide")
+      if (!result.opened) setError(DESKTOP_MESSAGES.CUSTOMIZE.LSP_GUIDE_FAILED)
     } catch (guideError) {
-      setError(guideError instanceof Error ? guideError.message : "Could not open this language-server guide")
+      setError(guideError instanceof Error ? guideError.message : DESKTOP_MESSAGES.CUSTOMIZE.LSP_GUIDE_FAILED)
     }
   }
 
@@ -196,15 +197,21 @@ function ServerRow({ server, command, isSaving, custom = false, onCommandChange,
           {custom ? <>
             <button className={styles.textButton} type="button" onClick={onEdit} disabled={isSaving}>Edit</button>
             <button className={styles.textButtonDanger} type="button" onClick={onRemove} disabled={isSaving}>Remove</button>
-          </> : <label className={styles.toggleLabel}>
-            <span className={styles.toggleText}>{server.requestedEnabled ? "On" : "Off"}</span>
+          </> : <label
+            className={styles.toggleLabel}
+            title={!server.installed ? "Install this language server on your machine to enable it" : undefined}
+          >
+            <span className={styles.toggleText}>{server.installed && server.requestedEnabled ? "On" : "Off"}</span>
             <span className={styles.switchControl}>
               <input
                 className={styles.switchInput}
                 type="checkbox"
-                checked={server.requestedEnabled}
-                disabled={isSaving}
-                onChange={(event) => onToggle?.(event.target.checked)}
+                checked={server.installed && server.requestedEnabled}
+                disabled={isSaving || !server.installed}
+                onChange={(event) => {
+                  if (!server.installed) return
+                  onToggle?.(event.target.checked)
+                }}
                 aria-label={`Enable ${server.language} language server`}
               />
               <span className={styles.switchTrack} aria-hidden="true">
