@@ -2,6 +2,7 @@
 import type { HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import type { McpConnectorItem, McpListServersParams, McpListServersResponse } from "../../contracts/mcp-registry"
+import type { McpConnection, McpConnectionInput } from "../../contracts/mcp-connections"
 import type { AppUpdaterState } from "../../contracts/updater"
 import type { LspServerStatus, LspSettings } from "../../contracts/lsp"
 import type { AuthState } from "../../contracts/auth"
@@ -49,6 +50,10 @@ declare global {
     subscribeAuthState: (listener: (state: AuthState) => void) => () => void
     listMcpServers: (params?: McpListServersParams) => Promise<McpListServersResponse>
     getMcpServerVersion: (serverName: string, version?: string) => Promise<McpConnectorItem>
+    listMcpConnections: () => Promise<McpConnection[]>
+    saveMcpConnection: (input: McpConnectionInput) => Promise<McpConnection[] | null>
+    removeMcpConnection: (id: number) => Promise<McpConnection[]>
+    setMcpConnectionEnabled: (id: number, enabled: boolean) => Promise<McpConnection[]>
     listLspServers: () => Promise<LspServerStatus[]>
     rescanLspServers: () => Promise<LspServerStatus[]>
     saveLspSettings: (settings: LspSettings) => Promise<LspServerStatus[]>

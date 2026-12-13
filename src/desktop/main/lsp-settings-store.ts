@@ -64,19 +64,19 @@ export class LspSettingsStore {
 
   async harnessConfigs(): Promise<LspServerConfig[]> {
     const settings = await this.readSettings()
-    const executionPath = await this.executionPath()
+    const pathValue = await executionPath(this.environment, this.platform, this.homeDirectory)
     const result: LspServerConfig[] = []
     for (const profile of LSP_SERVER_CATALOG) {
       const preference = settings.profiles[profile.id]
       if (!preference?.enabled) continue
       const launch = await this.resolveLaunch(profile.command, preference.commandOverride)
       if (!launch) continue
-      result.push({ extensions: profile.extensions, command: launch.command, args: [...launch.args, ...profile.args], languageId: profile.languageId, env: { PATH: executionPath } })
+      result.push({ extensions: profile.extensions, command: launch.command, args: [...launch.args, ...profile.args], languageId: profile.languageId, env: { PATH: pathValue } })
     }
     for (const profile of settings.customServers) {
       const launch = await this.resolveLaunch(profile.command)
       if (!launch) continue
-      result.push({ extensions: profile.extensions, command: launch.command, args: [...launch.args, ...profile.args], languageId: profile.languageId, env: { PATH: executionPath } })
+      result.push({ extensions: profile.extensions, command: launch.command, args: [...launch.args, ...profile.args], languageId: profile.languageId, env: { PATH: pathValue } })
     }
     return result.map((config) => LspServerConfigSchema.parse(config))
   }
@@ -142,7 +142,7 @@ export class LspSettingsStore {
       return await isExecutable(candidate, this.platform) ? candidate : null
     }
 
-    const candidateDirectories = (await this.executionPath()).split(delimiter).filter(Boolean)
+    const candidateDirectories = (await executionPath(this.environment, this.platform, this.homeDirectory)).split(delimiter).filter(Boolean)
     const seen = new Set<string>()
     for (const directory of candidateDirectories) {
       for (const suffix of executableSuffixes(this.platform, this.environment.PATHEXT)) {
@@ -173,20 +173,25 @@ export class LspSettingsStore {
     }
   }
 
-  private async executionPath(): Promise<string> {
-    const directories = [
-      ...(this.environment.PATH ?? "").split(delimiter).filter(Boolean),
-      ...standardBinaryDirectories(this.homeDirectory, this.environment, this.platform),
-    ]
-    if (this.platform !== "win32") {
-      directories.push(
-        ...(await versionedBinaryDirectories(join(this.homeDirectory, ".nvm", "versions", "node"), "bin")),
-        ...(await versionedBinaryDirectories(join(this.homeDirectory, ".asdf", "installs", "nodejs"), "bin")),
-        ...(await versionedBinaryDirectories(join(this.homeDirectory, ".local", "share", "fnm", "node-versions"), "installation/bin")),
-      )
-    }
-    return [...new Set(directories)].join(delimiter)
+}
+
+export async function executionPath(
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  homeDirectory: string,
+): Promise<string> {
+  const directories = [
+    ...(environment.PATH ?? "").split(delimiter).filter(Boolean),
+    ...standardBinaryDirectories(homeDirectory, environment, platform),
+  ]
+  if (platform !== "win32") {
+    directories.push(
+      ...(await versionedBinaryDirectories(join(homeDirectory, ".nvm", "versions", "node"), "bin")),
+      ...(await versionedBinaryDirectories(join(homeDirectory, ".asdf", "installs", "nodejs"), "bin")),
+      ...(await versionedBinaryDirectories(join(homeDirectory, ".local", "share", "fnm", "node-versions"), "installation/bin")),
+    )
   }
+  return [...new Set(directories)].join(delimiter)
 }
 
 async function versionedBinaryDirectories(root: string, suffix: string): Promise<string[]> {

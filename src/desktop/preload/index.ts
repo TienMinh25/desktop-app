@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import type { McpConnectorItem, McpListServersParams, McpListServersResponse } from "../../contracts/mcp-registry"
+import type { McpConnection, McpConnectionInput } from "../../contracts/mcp-connections"
 import type { AppUpdaterState } from "../../contracts/updater"
 import type { LspServerStatus, LspSettings } from "../../contracts/lsp"
 import type { AuthState } from "../../contracts/auth"
@@ -80,6 +81,14 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.MCP_LIST_SERVERS, params),
   getMcpServerVersion: (serverName: string, version?: string): Promise<McpConnectorItem> =>
     invokeChannel(IPC_CHANNELS.MCP_GET_SERVER_VERSION, { serverName, version }),
+  listMcpConnections: (): Promise<McpConnection[]> =>
+    invokeChannel(IPC_CHANNELS.MCP_CONNECTIONS_LIST),
+  saveMcpConnection: (input: McpConnectionInput): Promise<McpConnection[] | null> =>
+    invokeChannel(IPC_CHANNELS.MCP_CONNECTIONS_SAVE, input),
+  removeMcpConnection: (id: number): Promise<McpConnection[]> =>
+    invokeChannel(IPC_CHANNELS.MCP_CONNECTIONS_REMOVE, id),
+  setMcpConnectionEnabled: (id: number, enabled: boolean): Promise<McpConnection[]> =>
+    invokeChannel(IPC_CHANNELS.MCP_CONNECTIONS_SET_ENABLED, id, enabled),
   listLspServers: (): Promise<LspServerStatus[]> =>
     invokeChannel(IPC_CHANNELS.LSP_LIST_SERVERS),
   rescanLspServers: (): Promise<LspServerStatus[]> =>

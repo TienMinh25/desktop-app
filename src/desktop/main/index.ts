@@ -2,13 +2,16 @@ import { existsSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import { mkdir } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, protocol, screen, shell, utilityProcess, type NativeImage, type UtilityProcess } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, protocol, safeStorage, screen, shell, utilityProcess, type NativeImage, type UtilityProcess } from "electron"
+import { z } from "zod"
 import electronUpdater from "electron-updater"
 import { HARNESS_COMMAND_TYPES, HARNESS_EVENT_TYPES } from "../../contracts/message-types"
 import { PermissionResponseCommandSchema, QuestionResponseCommandSchema, type HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
 import { isHarnessCommand } from "../../contracts/guards"
 import type { McpListServersParams } from "../../contracts/mcp-registry"
+import { McpConnectionInputSchema } from "../../contracts/mcp-connections"
+import type { McpServerConfig } from "../../contracts/mcp-server-config"
 import type { AppUpdaterState } from "../../contracts/updater"
 import type { LspServerConfig, LspSettings } from "../../contracts/lsp"
 import { AuthCredentialsSchema, AuthRpcRequestSchema, type AuthRpcRequest, type AuthRpcResponse, type AuthState } from "../../contracts/auth"
@@ -18,7 +21,8 @@ import { fetchModelCatalog } from "../../domain/model-catalog/model-catalog-clie
 import { McpRegistryClient } from "../../domain/mcp-registry/mcp-registry-client"
 import { validate } from "../../infrastructure/config/environment"
 import { LSP_SERVER_CATALOG } from "../../domain/lsp/lsp-registry"
-import { LspSettingsStore } from "./lsp-settings-store"
+import { executionPath, LspSettingsStore } from "./lsp-settings-store"
+import { McpServerStore, type McpSecretCipher } from "./mcp-server-store"
 import { HarnessLifecycle } from "./harness-lifecycle"
 import { IPC_CHANNELS } from "../constants/ipcChannels"
 import { AuthService, AuthServiceError } from "./auth-service"
@@ -108,6 +112,7 @@ const harness = new HarnessLifecycle({
 })
 let logWindow: BrowserWindow | null = null
 let lspSettingsStore: LspSettingsStore | null = null
+let mcpServerStore: McpServerStore | null = null
 let authService: AuthService | null = null
 const envConfig = validate(process.env)
 const mcpRegistryClient = new McpRegistryClient({
@@ -118,6 +123,32 @@ const mcpRegistryClient = new McpRegistryClient({
 function getLspSettingsStore(): LspSettingsStore {
     if (!lspSettingsStore) throw new Error("LSP settings are not ready")
     return lspSettingsStore
+}
+
+function getMcpServerStore(): McpServerStore {
+    if (!mcpServerStore) throw new Error("MCP connections are not ready")
+    return mcpServerStore
+}
+
+async function assertMcpSafeStorageAvailable(): Promise<void> {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) {
+        throw new Error("Secure credential storage is unavailable on this device")
+    }
+    if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") {
+        throw new Error("A system keyring is required to save MCP secrets securely")
+    }
+}
+
+const mcpSecretCipher: McpSecretCipher = {
+    async encrypt(text: string): Promise<Buffer> {
+        await assertMcpSafeStorageAvailable()
+        return await safeStorage.encryptStringAsync(text)
+    },
+    async decrypt(data: Buffer): Promise<string> {
+        await assertMcpSafeStorageAvailable()
+        const decrypted = await safeStorage.decryptStringAsync(data)
+        return decrypted.result
+    },
 }
 
 function getAuthService(): AuthService {
@@ -219,6 +250,7 @@ function switchAccount(username: string | null): Promise<void> {
         projectSync = { syncedAt: null, error: null }
         closeDb()
         lspSettingsStore = null
+        mcpServerStore = null
         accountDir = null
         if (!nextDir) return
         const next = openDb(accountDbPath(nextDir))
@@ -230,6 +262,7 @@ function switchAccount(username: string | null): Promise<void> {
         }
         db = next
         lspSettingsStore = new LspSettingsStore(nextDir, process.env, process.platform, app.getPath("home"))
+        mcpServerStore = new McpServerStore(next, nextDir, mcpSecretCipher, () => executionPath(process.env, process.platform, app.getPath("home")))
         accountDir = nextDir
     })
     accountSwitch = run.catch(() => {})
@@ -455,6 +488,50 @@ async function configureHarness(child: UtilityProcess) {
         console.error("Could not load saved LSP settings; starting without language servers.", error)
     }
     child.postMessage({ type: HARNESS_COMMAND_TYPES.LSP_CONFIGURE, servers })
+
+    const store = mcpServerStore
+    let mcpServers: McpServerConfig[] = []
+    if (store) {
+        try {
+            mcpServers = await store.harnessConfigs()
+        } catch (error) {
+            console.error("Could not load saved MCP servers; starting without MCP connectors.", error)
+        }
+        if (mcpServerStore !== store) return
+    }
+    child.postMessage({ type: HARNESS_COMMAND_TYPES.MCP_CONFIGURE, servers: mcpServers })
+}
+
+async function pushMcpConfigToHarness(store: McpServerStore): Promise<void> {
+    try {
+        if (quitState !== "running" || mcpServerStore !== store || !harness.alive) return
+        const child = harness.readyProcess ?? await harness.ensure()
+        if (quitState !== "running" || mcpServerStore !== store || harness.readyProcess !== child) return
+        const servers = await store.harnessConfigs()
+        if (quitState !== "running" || mcpServerStore !== store || harness.readyProcess !== child) return
+        child.postMessage({ type: HARNESS_COMMAND_TYPES.MCP_CONFIGURE, servers })
+    } catch (error) {
+        console.error("Could not push updated MCP configuration to the harness:", error)
+    }
+}
+
+async function confirmStdioServer(sender: Electron.WebContents, command: string, args: string[]): Promise<boolean> {
+    const win = BrowserWindow.fromWebContents(sender)
+    const fullCommand = [command, ...args].join(" ")
+    const options: Electron.MessageBoxOptions = {
+        type: "warning",
+        title: "Allow local MCP server command?",
+        message: "This connector will run a local command on your computer.",
+        detail: `Command:\n${command}${args.length > 0 ? `\n\nArguments:\n${args.join("\n")}` : ""}\n\nFull command:\n${fullCommand}`,
+        buttons: ["Cancel", "Allow"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+    }
+    const result = win
+        ? await dialog.showMessageBox(win, options)
+        : await dialog.showMessageBox(options)
+    return result.response === 1
 }
 
 function forwardHarnessCommand(command: HarnessCommand): boolean {
@@ -465,7 +542,7 @@ function forwardHarnessCommand(command: HarnessCommand): boolean {
 }
 
 ipcMain.on(IPC_CHANNELS.HARNESS_COMMAND, (event, command: unknown) => {
-    if (!BrowserWindow.fromWebContents(event.sender) || !isHarnessCommand(command) || command.type === HARNESS_COMMAND_TYPES.PERMISSION_RESPOND || command.type === HARNESS_COMMAND_TYPES.QUESTION_RESPOND || command.type === HARNESS_COMMAND_TYPES.LSP_CONFIGURE) return
+    if (!BrowserWindow.fromWebContents(event.sender) || !isHarnessCommand(command) || command.type === HARNESS_COMMAND_TYPES.PERMISSION_RESPOND || command.type === HARNESS_COMMAND_TYPES.QUESTION_RESPOND || command.type === HARNESS_COMMAND_TYPES.LSP_CONFIGURE || command.type === HARNESS_COMMAND_TYPES.MCP_CONFIGURE) return
     if (command.type === HARNESS_COMMAND_TYPES.CHAT_SUBMIT && !(db && isSessionInAssignedProject(db, command.sessionId))) {
         const { requestId, sessionId, prompt } = command
         event.sender.send(IPC_CHANNELS.HARNESS_EVENT, { type: HARNESS_EVENT_TYPES.CHAT_FAILED, requestId, sessionId, prompt, message: "You no longer have access to this project" } satisfies HarnessEvent)
@@ -826,6 +903,42 @@ registerIpcHandler(
         return await mcpRegistryClient.getServerVersion(payload.serverName, payload.version ?? "latest")
     },
 )
+const McpConnectionIdSchema = z.number().int().positive()
+const McpConnectionSetEnabledSchema = z.object({
+    id: McpConnectionIdSchema,
+    enabled: z.boolean(),
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.MCP_CONNECTIONS_LIST, async (event) => {
+    requireTrustedSender(event)
+    return getMcpServerStore().list()
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.MCP_CONNECTIONS_SAVE, async (event, value: unknown) => {
+    requireTrustedSender(event)
+    const parsed = McpConnectionInputSchema.safeParse(value)
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid MCP connection")
+    const store = getMcpServerStore()
+    const connections = await store.save(parsed.data, (command, args) => confirmStdioServer(event.sender, command, args))
+    if (connections !== null) await pushMcpConfigToHarness(store)
+    return connections
+}, { logArgs: false })
+registerIpcHandler(ipcMain, IPC_CHANNELS.MCP_CONNECTIONS_REMOVE, async (event, id: unknown) => {
+    requireTrustedSender(event)
+    const parsed = McpConnectionIdSchema.safeParse(id)
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid MCP connection id")
+    const store = getMcpServerStore()
+    const connections = await store.remove(parsed.data)
+    await pushMcpConfigToHarness(store)
+    return connections
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.MCP_CONNECTIONS_SET_ENABLED, async (event, id: unknown, enabled: unknown) => {
+    requireTrustedSender(event)
+    const parsed = McpConnectionSetEnabledSchema.safeParse({ id, enabled })
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid MCP connection arguments")
+    const store = getMcpServerStore()
+    const connections = store.setEnabled(parsed.data.id, parsed.data.enabled)
+    await pushMcpConfigToHarness(store)
+    return connections
+})
 registerIpcHandler(ipcMain, IPC_CHANNELS.LSP_LIST_SERVERS, async (event) => {
     if (!BrowserWindow.fromWebContents(event.sender)) return []
     return await getLspSettingsStore().list()
