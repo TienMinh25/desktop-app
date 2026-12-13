@@ -69,6 +69,7 @@ it("reconfigure changes the tool list and removed servers fail on call", async (
     const second = await host.tools(testContext.context.workspacePath)
     expect(second.tools.map((t) => t.definition.name)).toEqual(["mcp_srv_ping"])
     expect(await second.tools[0]!.execute({}, testContext.context)).toBe("echo:ping")
+    await expect(first.tools[0]!.execute({}, testContext.context)).rejects.toThrow("MCP server srv changed during this turn")
 
     host.configure([])
     await expect(second.tools[0]!.execute({}, testContext.context)).rejects.toThrow("MCP server srv was removed or disabled")
@@ -152,6 +153,11 @@ it("retires the connection after a transport error (not isError) and redacts sec
     const out = await tools[0]!.execute({ echoSecret: true }, testContext.context)
     expect(out).not.toContain(bareToken)
     expect(out).toContain("***")
+
+    // A secret that straddles the result limit is redacted before the cut
+    const long = await tools[0]!.execute({ text: "x".repeat(29_980) + secret }, testContext.context) as string
+    expect(long.length).toBeLessThanOrEqual(30_000)
+    expect(long).not.toContain(bareToken.slice(0, 12))
 
     // isError result redacts secret and does NOT retire the connection
     await expect(tools[0]!.execute({ fail: true, echoSecret: true }, testContext.context)).rejects.toThrow("***")

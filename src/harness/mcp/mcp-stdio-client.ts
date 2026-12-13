@@ -68,9 +68,8 @@ export class McpClient {
       ))
       .map((item) => item.text)
       .join("\n")
-      .slice(0, 30_000)
     if (result.isError) throw new McpToolResultError(text || `MCP tool ${name} failed`)
-    return text || JSON.stringify(result).slice(0, 30_000)
+    return text || JSON.stringify(result)
   }
 
   close(): Promise<void> {

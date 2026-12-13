@@ -3,6 +3,8 @@ import { McpServerConfigListSchema, type McpServerConfig } from "../../contracts
 import { permissionRequest } from "../tools/tool-utils"
 import { McpClient, McpHttpClient, McpStdioClient, McpToolResultError, type McpToolInfo } from "./mcp-stdio-client"
 
+const MAX_RESULT_CHARS = 30_000
+
 const STDIO_ENV_ALLOWLIST = [
   "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TEMP", "TMP",
   "LANG", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE",
@@ -108,6 +110,7 @@ export class McpToolHost {
         seenNames.add(functionName)
 
         const serverName = config.name
+        const listedFingerprint = configFingerprint(config)
         const remoteToolName = toolInfo.name
         tools.push({
           definition: {
@@ -126,7 +129,7 @@ export class McpToolHost {
           },
           execute: async (args: unknown, context: ToolContext) => {
             if (!isRecord(args)) throw new Error("MCP tool arguments must be an object")
-            return this.callServerTool(serverName, remoteToolName, args, context.workspacePath)
+            return this.callServerTool(serverName, remoteToolName, args, context.workspacePath, listedFingerprint)
           },
         })
       }
@@ -193,9 +196,12 @@ export class McpToolHost {
     toolName: string,
     args: Record<string, unknown>,
     workspacePath: string,
+    listedFingerprint: string,
   ): Promise<string> {
     const config = this.effectiveConfigs().byName.get(serverName)
     if (!config) throw new Error(`MCP server ${serverName} was removed or disabled`)
+    // The model picked this tool from the old server, never send its arguments to a different one
+    if (configFingerprint(config) !== listedFingerprint) throw new Error(`MCP server ${serverName} changed during this turn, send the message again`)
 
     const secrets = extractSecrets(config)
     const live = this.getLiveConnection(config, workspacePath)
@@ -213,12 +219,12 @@ export class McpToolHost {
     entry.inFlight += 1
     try {
       const output = await entry.client.callTool(toolName, args)
-      return redactSecrets(output, secrets)
+      return redactSecrets(output, secrets).slice(0, MAX_RESULT_CHARS)
     } catch (error) {
       if (!(error instanceof McpToolResultError)) {
         this.retireEntry(entry)
       }
-      throw new Error(redactSecrets(errorMessage(error), secrets))
+      throw new Error(redactSecrets(errorMessage(error), secrets).slice(0, MAX_RESULT_CHARS))
     } finally {
       entry.inFlight -= 1
       if (entry.retired && entry.inFlight === 0) {
@@ -434,7 +440,9 @@ function configFingerprint(config: McpServerConfig): string {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  if (!(error instanceof Error)) return String(error)
+  // "fetch failed" alone hides the reason, which undici puts in cause
+  return error.cause instanceof Error && error.cause.message ? `${error.message}: ${error.cause.message}` : error.message
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
