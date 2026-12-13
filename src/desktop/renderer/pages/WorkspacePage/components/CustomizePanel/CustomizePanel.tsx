@@ -42,6 +42,8 @@ export function CustomizePanel() {
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const loadingCursorRef = useRef<string | null>(null)
+  const connectionsLoad = useRef<AbortController | null>(null)
+  const connectionMutation = useRef(false)
 
   useEffect(() => {
     setSelectedConnector(null)
@@ -161,9 +163,19 @@ export function CustomizePanel() {
   }
 
   useEffect(() => {
-    window.desktop.listMcpConnections().then(setConnections, (error: unknown) => {
-      setConnectionsError(error instanceof Error ? error.message : DESKTOP_MESSAGES.CUSTOMIZE.CONNECTORS_LOAD_FAILED)
-    })
+    const load = new AbortController()
+    connectionsLoad.current = load
+    void window.desktop.listMcpConnections().then(
+      (items) => {
+        if (!load.signal.aborted) setConnections(() => items)
+      },
+      (error: unknown) => {
+        if (!load.signal.aborted) {
+          setConnectionsError(() => error instanceof Error ? error.message : DESKTOP_MESSAGES.CUSTOMIZE.CONNECTORS_LOAD_FAILED)
+        }
+      },
+    )
+    return () => load.abort()
   }, [])
 
   const isConnectorAdded = useCallback(
@@ -184,26 +196,40 @@ export function CustomizePanel() {
   }
 
   const handleSaveConnection = async (input: McpConnectionInput) => {
-    const next = await window.desktop.saveMcpConnection(input)
-    // null means the user cancelled the confirmation, keep the form open
-    if (!next) return
-    setConnections(next)
-    setConnectionsError(null)
-    setConnectorDraft(null)
-    showYourConnectors()
-    toast.success(DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_SAVED(input.displayName))
+    if (connectionMutation.current) throw new Error("Another connector change is in progress")
+    connectionMutation.current = true
+    setIsSavingConnection(true)
+    try {
+      const next = await window.desktop.saveMcpConnection(input)
+      // A cancelled confirmation keeps the form open
+      if (!next) return
+      connectionsLoad.current?.abort()
+      setConnections(() => next)
+      setConnectionsError(() => null)
+      setConnectorDraft((current) => current === connectorDraft ? null : current)
+      showYourConnectors()
+      toast.success(DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_SAVED(input.displayName))
+    } finally {
+      connectionMutation.current = false
+      setIsSavingConnection(() => false)
+    }
   }
 
   const changeConnection = async (change: () => Promise<McpConnection[]>, successMessage: string) => {
+    if (connectionMutation.current) return
+    connectionMutation.current = true
     setIsSavingConnection(true)
     try {
-      setConnections(await change())
-      setConnectionsError(null)
+      const next = await change()
+      connectionsLoad.current?.abort()
+      setConnections(() => next)
+      setConnectionsError(() => null)
       toast.info(successMessage)
     } catch (error) {
-      setConnectionsError(error instanceof Error ? error.message : DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_SAVE_FAILED)
+      setConnectionsError(() => error instanceof Error ? error.message : DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_SAVE_FAILED)
     } finally {
-      setIsSavingConnection(false)
+      connectionMutation.current = false
+      setIsSavingConnection(() => false)
     }
   }
 
@@ -215,6 +241,7 @@ export function CustomizePanel() {
       url: connection.url ?? "",
       command: connection.command ?? "",
       args: (connection.args ?? []).join("\n"),
+      savedArgs: connection.args,
       registryName: connection.registryName,
       savedSecretNames: connection.secretNames,
     })

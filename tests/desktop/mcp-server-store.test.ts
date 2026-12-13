@@ -334,3 +334,129 @@ test("reused SQLite row id clears stale secrets when a new secretless row takes 
     fx.cleanup()
   }
 })
+
+test("a queued edit cannot restore a command that changed without native confirmation", async () => {
+  const fx = createFixture()
+  try {
+    const original = { displayName: "Local", transport: "stdio", command: "old", args: [] } as const
+    const [saved] = (await fx.store.save({ ...original, args: [] }, async () => true))!
+    const changed = fx.store.save({ ...original, id: saved!.id, command: "new", args: [] }, async () => true)
+    await Promise.resolve()
+    const stale = fx.store.save({ ...original, id: saved!.id, args: [] }, async () => {
+      throw new Error("the stale edit did not initially require confirmation")
+    })
+    await expect(stale).rejects.toThrow("saved command changed")
+    await changed
+    expect(fx.store.list()[0]?.command).toBe("new")
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test("harness snapshots wait for matching destination and secret writes", async () => {
+  let startEncryption!: () => void
+  const encrypting = new Promise<void>((resolve) => { startEncryption = resolve })
+  let releaseEncryption!: () => void
+  const encryptionReleased = new Promise<void>((resolve) => { releaseEncryption = resolve })
+  const fx = createFixture()
+  try {
+    const original = {
+      displayName: "Remote", transport: "http" as const,
+      url: "https://old.example/mcp", secrets: { Authorization: "old-token" },
+    }
+    const [saved] = (await fx.store.save(original, async () => true))!
+    const store = new McpServerStore(fx.db, fx.accountDir, {
+      async encrypt(data) {
+        startEncryption()
+        await encryptionReleased
+        return Buffer.from(FAKE_PREFIX + Buffer.from(data).toString("base64"))
+      },
+      async decrypt(data) {
+        return Buffer.from(data.toString().slice(FAKE_PREFIX.length), "base64").toString()
+      },
+    }, async () => "")
+    const replacement = { url: "https://new.example/mcp", secrets: { Authorization: "new-token" } }
+    const save = store.save({ ...original, id: saved!.id, ...replacement }, async () => true)
+    await encrypting
+    const snapshot = store.harnessConfigs()
+    releaseEncryption()
+    await save
+    expect(await snapshot).toEqual([{
+      name: saved!.name, transport: "http", url: replacement.url, headers: replacement.secrets,
+    }])
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test("custom connector mutations reject unsupported stored transports", async () => {
+  const fx = createFixture()
+  try {
+    fx.db.prepare("INSERT INTO mcp_servers (id, name, display_name, transport, config_json) VALUES (1, 'legacy', 'Legacy', 'sse', '{}')").run()
+    const input = { id: 1, displayName: "Edited", transport: "http", url: "https://example.com" } as const
+    await expect(fx.store.save(input, async () => true)).rejects.toThrow("not found")
+    await expect(fx.store.remove(1)).rejects.toThrow("not found")
+    expect(() => fx.store.setEnabled(1, false)).toThrow("not found")
+    expect(fx.db.prepare("SELECT transport, enabled FROM mcp_servers WHERE id = 1").get()).toEqual({ transport: "sse", enabled: 1 })
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test("failed SQLite updates do not associate a replacement secret with the previous destination", async () => {
+  const fx = createFixture()
+  try {
+    const original = {
+      displayName: "Remote", transport: "http" as const,
+      url: "https://old.example/mcp", secrets: { Authorization: "old-token" },
+    }
+    const [saved] = (await fx.store.save(original, async () => true))!
+    fx.db.exec("CREATE TRIGGER reject_mcp_update BEFORE UPDATE ON mcp_servers BEGIN SELECT RAISE(ABORT, 'update rejected'); END")
+    await expect(fx.store.save({
+      ...original, id: saved!.id, url: "https://new.example/mcp", secrets: { Authorization: "new-token" },
+    }, async () => true)).rejects.toThrow("update rejected")
+    expect(await fx.store.harnessConfigs()).toEqual([{
+      name: saved!.name, transport: "http", url: original.url, headers: original.secrets,
+    }])
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test("clearing saved secrets removes the encrypted record and keeps the connector", async () => {
+  const fx = createFixture()
+  try {
+    const original = {
+      displayName: "Remote", transport: "http" as const,
+      url: "https://example.com/mcp", secrets: { Authorization: "old-token" },
+    }
+    const [saved] = (await fx.store.save(original, async () => true))!
+    await fx.store.save({ ...original, id: saved!.id, secrets: {} }, async () => true)
+    expect(fx.store.list()[0]?.secretNames).toEqual([])
+    expect(await fx.store.harnessConfigs()).toEqual([{ name: saved!.name, transport: "http", url: original.url }])
+    const ciphertext = readFileSync(join(fx.accountDir, "mcp-secrets.bin"), "utf8")
+    expect(JSON.parse(Buffer.from(ciphertext.slice(FAKE_PREFIX.length), "base64").toString())).toEqual({})
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test("a cleanup failure after replacement leaves only the new credentials active", async () => {
+  let writes = 0
+  const fx = createFixture({ failEncrypt: () => ++writes === 3 })
+  try {
+    const original = {
+      displayName: "Remote", transport: "http" as const,
+      url: "https://old.example/mcp", secrets: { Authorization: "old-token" },
+    }
+    const [saved] = (await fx.store.save(original, async () => true))!
+    const replacement = { url: "https://new.example/mcp", secrets: { Authorization: "new-token" } }
+    await fx.store.save({ ...original, ...replacement, id: saved!.id }, async () => true)
+    expect(writes).toBe(3)
+    expect(await fx.store.harnessConfigs()).toEqual([{
+      name: saved!.name, transport: "http", url: replacement.url, headers: replacement.secrets,
+    }])
+  } finally {
+    fx.cleanup()
+  }
+})

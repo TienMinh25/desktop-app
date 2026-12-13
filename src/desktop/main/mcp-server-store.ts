@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
@@ -97,21 +98,23 @@ export class McpServerStore {
       if (input.id === undefined) {
         return this.insertRow(input)
       }
-      return this.updateRow(input.id, input)
+      return this.updateRow(input.id, input, needsConfirm)
     })
   }
 
   remove(id: number): Promise<McpConnection[]> {
     return this.serializeWrite(async () => {
+      if (!this.getRow(id)) throw new Error("MCP connection not found")
       this.db.transaction(() => {
-        this.db.prepare("DELETE FROM mcp_servers WHERE id = ?").run(id)
+        this.db.prepare("DELETE FROM mcp_servers WHERE id = ? AND transport IN ('stdio', 'http')").run(id)
       }).immediate()
 
       try {
         const { exists, data } = await this.readSecretsFile()
         const key = String(id)
-        if (exists && Object.prototype.hasOwnProperty.call(data, key)) {
-          delete data[key]
+        const storedKeys = Object.keys(data).filter((stored) => stored === key || stored.startsWith(`${key}:`))
+        if (exists && storedKeys.length > 0) {
+          for (const stored of storedKeys) delete data[stored]
           await this.writeSecretsFile(data)
         }
       } catch {
@@ -122,13 +125,18 @@ export class McpServerStore {
   }
 
   setEnabled(id: number, enabled: boolean): McpConnection[] {
+    if (!this.getRow(id)) throw new Error("MCP connection not found")
     this.db.transaction(() => {
       this.db.prepare("UPDATE mcp_servers SET enabled = ? WHERE id = ?").run(enabled ? 1 : 0, id)
     }).immediate()
     return this.list()
   }
 
-  async harnessConfigs(): Promise<McpServerConfig[]> {
+  harnessConfigs(): Promise<McpServerConfig[]> {
+    return this.serializeWrite(() => this.readHarnessConfigs())
+  }
+
+  private async readHarnessConfigs(): Promise<McpServerConfig[]> {
     const rows = this.db
       .prepare(
         "SELECT id, name, display_name, transport, config_json, secret_refs_json, enabled FROM mcp_servers WHERE enabled = 1 AND transport IN ('stdio', 'http') ORDER BY id ASC",
@@ -153,7 +161,7 @@ export class McpServerStore {
 
       if (connection.secretNames.length > 0) {
         if (!secretsMap) continue
-        const rowSecrets = secretsMap[String(row.id)]
+        const rowSecrets = secretsMap[storedSecretKey(row)]
         if (!rowSecrets) continue
         let missing = false
         for (const name of connection.secretNames) {
@@ -211,13 +219,14 @@ export class McpServerStore {
 
     const key = String(insertedId)
     const hasNewSecrets = secretNames.length > 0
-    const hadStaleSecrets = exists && Object.prototype.hasOwnProperty.call(data, key)
+    const staleKeys = Object.keys(data).filter((stored) => stored === key || stored.startsWith(`${key}:`))
+    const hadStaleSecrets = exists && staleKeys.length > 0
 
     if (hasNewSecrets || hadStaleSecrets) {
       try {
         const nextMap: SecretsMap = { ...data }
+        for (const staleKey of staleKeys) delete nextMap[staleKey]
         if (hasNewSecrets && input.secrets) nextMap[key] = { ...input.secrets }
-        else delete nextMap[key]
         await this.writeSecretsFile(nextMap)
       } catch (error) {
         this.db.transaction(() => {
@@ -230,7 +239,7 @@ export class McpServerStore {
     return this.list()
   }
 
-  private async updateRow(id: number, input: McpConnectionInput): Promise<McpConnection[]> {
+  private async updateRow(id: number, input: McpConnectionInput, confirmed: boolean): Promise<McpConnection[]> {
     const existing = this.getRow(id)
     if (!existing) throw new Error("MCP connection not found")
     const existingConnection = rowToConnection(existing)
@@ -239,24 +248,35 @@ export class McpServerStore {
       throw new Error(REENTER_SECRETS_MESSAGE)
     }
 
-    const configJson = serializeConfig(input)
+    if (input.transport === "stdio" && destinationChanged && !confirmed) {
+      throw new Error("The saved command changed while editing. Reopen the connector and try again")
+    }
+
+    let secretKey = storedSecretKey(existing)
     let secretRefsJson = existing.secret_refs_json
+    let retiredSecrets: SecretsMap | undefined
 
     if (input.secrets !== undefined) {
-      const { exists, data } = await this.readSecretsFile()
-      const key = String(id)
+      const { data } = await this.readSecretsFile()
       const secretNames = Object.keys(input.secrets)
       secretRefsJson = JSON.stringify(secretNames)
-      const hasNewSecrets = secretNames.length > 0
-      const hadExistingSecrets = exists && Object.prototype.hasOwnProperty.call(data, key)
-
-      if (hasNewSecrets || hadExistingSecrets) {
-        const nextMap: SecretsMap = { ...data }
-        if (hasNewSecrets) nextMap[key] = { ...input.secrets }
-        else delete nextMap[key]
-        await this.writeSecretsFile(nextMap)
+      const retiredKeys = Object.keys(data).filter((key) => key === String(id) || key.startsWith(`${id}:`))
+      if (secretNames.length > 0) {
+        // Keep the current values readable until SQLite switches to the new key
+        const nextKey = `${id}:${randomUUID()}`
+        data[nextKey] = { ...input.secrets }
+        await this.writeSecretsFile(data)
+        secretKey = nextKey
+      } else {
+        secretKey = String(id)
+      }
+      if (retiredKeys.length > 0) {
+        for (const key of retiredKeys) delete data[key]
+        retiredSecrets = data
       }
     }
+
+    const configJson = serializeConfig(input, secretKey === String(id) ? undefined : secretKey)
 
     this.db.transaction(() => {
       this.db
@@ -266,13 +286,21 @@ export class McpServerStore {
         .run(input.displayName, input.transport, configJson, secretRefsJson, id)
     }).immediate()
 
+    if (retiredSecrets) {
+      try {
+        await this.writeSecretsFile(retiredSecrets)
+      } catch {
+        // The committed row cannot resolve retired keys
+      }
+    }
+
     return this.list()
   }
 
   private getRow(id: number): McpServerRow | undefined {
     return this.db
       .prepare(
-        "SELECT id, name, display_name, transport, config_json, secret_refs_json, enabled FROM mcp_servers WHERE id = ?",
+        "SELECT id, name, display_name, transport, config_json, secret_refs_json, enabled FROM mcp_servers WHERE id = ? AND transport IN ('stdio', 'http')",
       )
       .get(id) as McpServerRow | undefined
   }
@@ -320,15 +348,22 @@ export class McpServerStore {
   }
 }
 
-function serializeConfig(input: McpConnectionInput): string {
+function storedSecretKey(row: McpServerRow): string {
+  const { secretKey } = JSON.parse(row.config_json) as { secretKey?: unknown }
+  return typeof secretKey === "string" && secretKey.startsWith(`${row.id}:`) ? secretKey : String(row.id)
+}
+
+function serializeConfig(input: McpConnectionInput, secretKey?: string): string {
   if (input.transport === "http") {
-    const config: StoredHttpConfig = {
+    const config = {
+      secretKey,
       url: input.url,
       ...(input.registryName ? { registryName: input.registryName } : {}),
     }
     return JSON.stringify(config)
   }
-  const config: StoredStdioConfig = {
+  const config = {
+    secretKey,
     command: input.command,
     args: input.args,
     ...(input.registryName ? { registryName: input.registryName } : {}),

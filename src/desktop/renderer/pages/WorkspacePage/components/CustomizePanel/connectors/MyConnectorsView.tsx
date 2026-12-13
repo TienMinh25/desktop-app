@@ -32,7 +32,7 @@ export function MyConnectorsView({ connections, error, searchQuery, isSaving, on
         <section className={rowStyles.serverSection} aria-label="Your connectors">
           {visible.map((item) => (
             <article key={item.id} className={rowStyles.serverRow}>
-              <div className={rowStyles.serverMain}>
+              <div className={`${rowStyles.serverMain} ${styles.connectorRowMain}`}>
                 <div className={rowStyles.serverInfo}>
                   <div className={rowStyles.serverTitleLine}>
                     <h4>{item.displayName}</h4>
@@ -43,12 +43,12 @@ export function MyConnectorsView({ connections, error, searchQuery, isSaving, on
                   {item.secretNames.length > 0 && <p className={rowStyles.description}>Saved secrets: {item.secretNames.join(", ")}</p>}
                 </div>
                 <div className={rowStyles.serverActions}>
-                  <button className={rowStyles.textButton} type="button" onClick={() => onEdit(item)} disabled={isSaving}>Edit</button>
-                  <button className={rowStyles.textButtonDanger} type="button" onClick={() => onRemove(item)} disabled={isSaving}>Remove</button>
+                  <button className={rowStyles.textButton} type="button" aria-label={`Edit ${item.displayName}`} onClick={() => onEdit(item)} disabled={isSaving}>Edit</button>
+                  <button className={rowStyles.textButtonDanger} type="button" aria-label={`Remove ${item.displayName}`} onClick={() => onRemove(item)} disabled={isSaving}>Remove</button>
                   <label className={rowStyles.toggleLabel}>
                     <span className={rowStyles.toggleText}>{item.enabled ? "On" : "Off"}</span>
                     <span className={rowStyles.switchControl}>
-                      <input className={rowStyles.switchInput} type="checkbox" checked={item.enabled} disabled={isSaving} onChange={(event) => onToggle(item, event.target.checked)} aria-label={`Enable ${item.displayName}`} />
+                      <input className={rowStyles.switchInput} type="checkbox" role="switch" checked={item.enabled} disabled={isSaving} onChange={(event) => onToggle(item, event.target.checked)} aria-label={`Enable ${item.displayName}`} />
                       <span className={rowStyles.switchTrack} aria-hidden="true"><span className={rowStyles.switchThumb} /></span>
                     </span>
                   </label>
