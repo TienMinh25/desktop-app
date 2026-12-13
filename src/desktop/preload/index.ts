@@ -109,9 +109,9 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.PROJECTS_LIST),
   listModelCatalog: (): Promise<ModelCatalogResult> =>
     invokeChannel(IPC_CHANNELS.MODEL_CATALOG_LIST),
-  listSessions: (projectId: string): Promise<SessionRow[]> =>
+  listSessions: (projectId: number): Promise<SessionRow[]> =>
     invokeChannel(IPC_CHANNELS.SESSIONS_LIST, projectId),
-  createSession: (projectId: string, title: string): Promise<SessionRow> =>
+  createSession: (projectId: number, title: string): Promise<SessionRow> =>
     invokeChannel(IPC_CHANNELS.SESSIONS_CREATE, projectId, title),
   renameSession: (sessionId: string, title: string): Promise<void> =>
     invokeChannel(IPC_CHANNELS.SESSIONS_RENAME, sessionId, title),

@@ -37,10 +37,33 @@ export function migrate(db: Db, migrations: readonly string[] = MIGRATIONS): voi
   }
   if (current === latest) return
   for (let version = current; version < latest; version++) {
-    db.transaction(() => {
-      db.exec(migrations[version]!)
-      db.exec(`PRAGMA user_version = ${version + 1}`)
-    }).immediate()
+    const rebuildProjectIds = migrations[version] === MIGRATIONS[2]
+    if (rebuildProjectIds && db.inTransaction) {
+      throw new Error("Project ID migration must run outside an existing transaction")
+    }
+    const foreignKeys = (db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys
+    // PRAGMA foreign_keys is a no-op inside a transaction. Disable it first so
+    // DROP TABLE sessions cannot cascade-delete messages and other children.
+    if (rebuildProjectIds) db.exec("PRAGMA foreign_keys = OFF")
+    try {
+      db.transaction(() => {
+        if (rebuildProjectIds) {
+          // Execute each statement separately: Bun's SQLite exec can continue
+          // past a CHECK failure in a multi-statement batch used by the tests.
+          for (const statement of migrations[version]!.split(";").filter((sql) => sql.trim())) {
+            db.prepare(statement).run()
+          }
+        } else {
+          db.exec(migrations[version]!)
+        }
+        if (rebuildProjectIds && db.prepare("PRAGMA foreign_key_check").all().length > 0) {
+          throw new Error("Project ID migration failed foreign_key_check")
+        }
+        db.exec(`PRAGMA user_version = ${version + 1}`)
+      }).immediate()
+    } finally {
+      if (rebuildProjectIds) db.exec(`PRAGMA foreign_keys = ${foreignKeys ? "ON" : "OFF"}`)
+    }
   }
 }
 

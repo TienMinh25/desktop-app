@@ -26,7 +26,7 @@ export function listProjects(db: Db): ProjectRow[] {
   const rows = db.prepare(`
     SELECT id, key, name, is_assigned AS isAssigned, fetched_at AS fetchedAt
     FROM projects
-    ORDER BY CAST(id AS INTEGER) DESC`).all() as Array<Omit<ProjectRow, "isAssigned"> & { isAssigned: number }>
+    ORDER BY id DESC`).all() as Array<Omit<ProjectRow, "isAssigned"> & { isAssigned: number }>
   // SQLite has no boolean type, the column holds 0 or 1
   return rows.map((row) => ({ ...row, isAssigned: row.isAssigned === 1 }))
 }
@@ -39,7 +39,7 @@ export function isSessionInAssignedProject(db: Db, sessionId: string): boolean {
 }
 
 // Sidebar list only, messages load when a session is opened
-export function listSessions(db: Db, projectId: string): SessionRow[] {
+export function listSessions(db: Db, projectId: number): SessionRow[] {
   return db.prepare(`
     SELECT id, project_id AS projectId, title, last_preview AS lastPreview, updated_at AS updatedAt
     FROM sessions
@@ -47,7 +47,7 @@ export function listSessions(db: Db, projectId: string): SessionRow[] {
     ORDER BY updated_at DESC`).all(projectId) as SessionRow[]
 }
 
-export function createSession(db: Db, projectId: string, directory: string, title: string, now = Date.now()): SessionRow {
+export function createSession(db: Db, projectId: number, directory: string, title: string, now = Date.now()): SessionRow {
   const id = randomUUID()
   db.prepare(`
     INSERT INTO sessions (id, project_id, directory, title, created_at, updated_at)
@@ -84,7 +84,7 @@ export function deleteSession(db: Db, id: string, options: { harnessAlive: boole
 export function searchSidebar(db: Db, query: string): SidebarSearchResult {
   const projectIds = db.prepare(`
     SELECT id FROM projects
-    WHERE is_assigned = 1 AND instr(lower(name), lower(?)) > 0`).all(query) as Array<{ id: string }>
+    WHERE is_assigned = 1 AND instr(lower(name), lower(?)) > 0`).all(query) as Array<{ id: number }>
   const sessionIds = db.prepare(`
     SELECT s.id FROM sessions AS s JOIN projects AS p ON p.id = s.project_id
     WHERE p.is_assigned = 1 AND instr(lower(s.title), lower(?)) > 0`).all(query) as Array<{ id: string }>

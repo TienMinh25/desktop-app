@@ -13,7 +13,7 @@ export async function fetchProjects(http: BackendHttpClient): Promise<Pick<Proje
     if (!parsed.success) throw new Error("Backend returned no valid project list")
     // Inactive projects are left out so the sync marks them unassigned and keeps their chats
     const active = parsed.data.data.filter((project) => project.is_active)
-    projects.push(...active.map((project) => ({ id: String(project.id), key: project.key, name: project.name })))
+    projects.push(...active.map((project) => ({ id: project.id, key: project.key, name: project.name })))
     const { has_next, total_pages } = parsed.data.metadata.pagination
     // total_pages also stops a backend that always answers has_next = true
     if (!has_next || page >= total_pages) return projects

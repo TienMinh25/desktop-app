@@ -318,11 +318,11 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.MODEL_CATALOG_LIST, async (event) => {
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_LIST, async (event, projectId: unknown) => {
     requireTrustedSender(event)
-    return listSessions(getDb(), requireText(projectId, "projectId"))
+    return listSessions(getDb(), requireProjectId(projectId))
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_CREATE, async (event, projectId: unknown, title: unknown) => {
     requireTrustedSender(event)
-    return createSession(getDb(), requireText(projectId, "projectId"), app.getPath("home"), requireText(title, "title"))
+    return createSession(getDb(), requireProjectId(projectId), app.getPath("home"), requireText(title, "title"))
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_RENAME, async (event, sessionId: unknown, title: unknown) => {
     requireTrustedSender(event)
@@ -377,6 +377,13 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.DEBUG_CLEAR_LOGS, async (event) => {
 })
 
 // Reject blank renderer input before calling the stores
+function requireProjectId(value: unknown): number {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+        throw new Error("projectId must be a positive safe integer")
+    }
+    return value
+}
+
 function requireText(value: unknown, name: string): string {
     if (typeof value !== "string" || !value.trim()) throw new Error(`${name} must be a non-empty string`)
     return value.trim()

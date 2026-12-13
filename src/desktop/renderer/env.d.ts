@@ -73,8 +73,8 @@ declare global {
     listProjects: () => Promise<ProjectsListResult>
     listModelCatalog: () => Promise<ModelCatalogResult>
     subscribeProjectsChanged: (listener: (result: ProjectsListResult) => void) => () => void
-    listSessions: (projectId: string) => Promise<SessionRow[]>
-    createSession: (projectId: string, title: string) => Promise<SessionRow>
+    listSessions: (projectId: number) => Promise<SessionRow[]>
+    createSession: (projectId: number, title: string) => Promise<SessionRow>
     renameSession: (sessionId: string, title: string) => Promise<void>
     deleteSession: (sessionId: string) => Promise<void>
     listSessionHistory: (sessionId: string) => Promise<SessionHistoryTurn[]>

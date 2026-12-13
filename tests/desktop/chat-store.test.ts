@@ -92,11 +92,11 @@ it("loads session history when selecting a session", async () => {
     },
     async () => {
       useProjectStore.setState({
-        assignedProjects: [{ id: "p1", key: "P1", name: "Project 1" }],
-        selectedProjectId: "p1",
+        assignedProjects: [{ id: 1, key: "P1", name: "Project 1" }],
+        selectedProjectId: 1,
         sessions: [
-          { id: "s1", projectId: "p1", title: "Old chat", hasHistory: false, updatedAt: 2 },
-          { id: "s2", projectId: "p1", title: "Empty chat", hasHistory: false, updatedAt: 1 },
+          { id: "s1", projectId: 1, title: "Old chat", hasHistory: false, updatedAt: 2 },
+          { id: "s2", projectId: 1, title: "Empty chat", hasHistory: false, updatedAt: 1 },
         ],
         activeSessionId: "s2",
         isLoaded: true,
@@ -170,23 +170,23 @@ it("keeps the reselected session when a new chat finishes creating in another pr
       const store = useProjectStore.getState
       useProjectStore.setState({
         assignedProjects: [
-          { id: "p1", key: "P1", name: "Project 1" },
-          { id: "p2", key: "P2", name: "Project 2" },
+          { id: 1, key: "P1", name: "Project 1" },
+          { id: 2, key: "P2", name: "Project 2" },
         ],
-        sessions: [{ id: "s1", projectId: "p1", title: "Old chat", hasHistory: false, updatedAt: 1 }],
+        sessions: [{ id: "s1", projectId: 1, title: "Old chat", hasHistory: false, updatedAt: 1 }],
       })
       store().actions.selectSession("s1")
-      store().actions.selectProject("p2")
+      store().actions.selectProject(2)
       expect(store().activeSessionId).toBeNull()
 
-      const creating = store().actions.createSessionForPrompt("p2", "New chat")
+      const creating = store().actions.createSessionForPrompt(2, "New chat")
       older.resolve([makeHistoryTurn({ requestId: "stale" })])
       await flush()
       expect(useChatStore.getState().history.s1).toBeUndefined()
 
       nextHistory = Promise.resolve([ready])
       store().actions.selectSession("s1")
-      created.resolve({ id: "s2", projectId: "p2", title: "New chat", updatedAt: 2, lastPreview: null })
+      created.resolve({ id: "s2", projectId: 2, title: "New chat", updatedAt: 2, lastPreview: null })
       await creating
       expect(store().activeSessionId).toBe("s1")
       expect(store().sessions.map((session) => session.id)).toEqual(["s2", "s1"])
@@ -234,7 +234,7 @@ it("refreshes a completed background turn without replacing the selected session
       const store = useChatStore.getState
       store().actions.subscribeHarness()
       useProjectStore.setState({
-        sessions: [{ id: "s1", projectId: "p1", title: "Background chat", hasHistory: false, updatedAt: 1 }],
+        sessions: [{ id: "s1", projectId: 1, title: "Background chat", hasHistory: false, updatedAt: 1 }],
       })
       const first = { sessionId: "s1", requestId: "background", prompt: "background prompt" }
       const queued = { sessionId: "s1", requestId: "queued", prompt: "queued prompt" }

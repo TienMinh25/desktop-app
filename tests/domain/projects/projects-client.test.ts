@@ -32,8 +32,8 @@ test("fetchProjects sends the login token and walks every page", async () => {
     page([{ id: 7, key: "P-7", name: "CRM" }], false),
   ])
   expect(await fetchProjects(http)).toEqual([
-    { id: "42", key: "P-1460", name: "Innocellent" },
-    { id: "7", key: "P-7", name: "CRM" },
+    { id: 42, key: "P-1460", name: "Innocellent" },
+    { id: 7, key: "P-7", name: "CRM" },
   ])
   expect(seen).toEqual([
     { url: "https://company.test/api/v2/projects?source=desktop-app&page=1&page_size=50", authorization: "Bearer login-token" },
@@ -48,7 +48,7 @@ test("fetchProjects rejects a response whose code is not 0000", async () => {
 
 test("fetchProjects leaves out inactive projects", async () => {
   const { http } = backend([page([{ id: 42, key: "P-1460", name: "Innocellent" }, { id: 9, key: "P-9", name: "Old", is_active: false }], false)])
-  expect(await fetchProjects(http)).toEqual([{ id: "42", key: "P-1460", name: "Innocellent" }])
+  expect(await fetchProjects(http)).toEqual([{ id: 42, key: "P-1460", name: "Innocellent" }])
 })
 
 test("fetchProjects rejects a page without full pagination", async () => {
