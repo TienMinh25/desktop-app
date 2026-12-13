@@ -4,9 +4,7 @@ import styles from "../CustomizePanel.module.scss"
 import { ConnectorCard } from "./ConnectorCard"
 
 interface ConnectorsTabViewProps {
-  subTab: "yours" | "discover"
   discoverItems: McpConnectorItem[]
-  filteredYourItems: McpConnectorItem[]
   isLoadingInitial: boolean
   isLoadingMore: boolean
   isSearchTooShort: boolean
@@ -19,9 +17,7 @@ interface ConnectorsTabViewProps {
 }
 
 export function ConnectorsTabView({
-  subTab,
   discoverItems,
-  filteredYourItems,
   isLoadingInitial,
   isLoadingMore,
   isSearchTooShort,
@@ -32,34 +28,6 @@ export function ConnectorsTabView({
   onOpenDetail,
   onToggleConnect,
 }: ConnectorsTabViewProps) {
-  if (subTab === "yours") {
-    if (filteredYourItems.length === 0) {
-      return (
-        <div className={styles.skillsNoticeCard}>
-          <h3 className={styles.skillsNoticeTitle}>No connectors added yet</h3>
-          <p className={styles.skillsNoticeText}>
-            Switch to Discover to browse MCP connectors or click &quot;+ Add&quot; to add a custom
-            connector.
-          </p>
-        </div>
-      )
-    }
-
-    return (
-      <div className={styles.connectorGrid}>
-        {filteredYourItems.map((item) => (
-          <ConnectorCard
-            key={item.id}
-            item={item}
-            isAdded
-            onOpenDetail={onOpenDetail}
-            onToggleConnect={onToggleConnect}
-          />
-        ))}
-      </div>
-    )
-  }
-
   if (isSearchTooShort) {
     return (
       <div className={styles.skillsNoticeCard}>

@@ -50,7 +50,7 @@ export function ConnectorDetailView({
           className={`${styles.connectButton} ${isConnected ? styles.connectedState : ""}`}
           onClick={() => onToggleConnect(connector)}
         >
-          {isConnected ? "Connected" : "Connect"}
+          {isConnected ? "Added" : "Connect"}
         </button>
       </div>
 

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react"
+import type { McpConnection, McpConnectionInput } from "../../../../../../contracts/mcp-connections"
 import type { McpConnectorItem } from "../../../../../../contracts/mcp-registry"
 import { ChevronDownIcon, PlusIcon, SearchIcon } from "../../../../assets/icons"
 import { DESKTOP_MESSAGES, MCP_SEARCH_CONFIG } from "../../../../constants"
@@ -6,6 +7,8 @@ import { useClickOutside } from "../../../../hooks/useClickOutside"
 import { toast, useCustomizeStore } from "../../../../stores"
 import { AddCustomConnectorModal } from "./connectors/AddCustomConnectorModal"
 import { ConnectorDetailView } from "./connectors/ConnectorDetailView"
+import { draftFromRegistry, EMPTY_DRAFT, type ConnectorDraft } from "./connectors/connector-draft"
+import { MyConnectorsView } from "./connectors/MyConnectorsView"
 import { ConnectorsTabView } from "./connectors/ConnectorsTabView"
 import styles from "./CustomizePanel.module.scss"
 import { SkillsTabView } from "./skills/SkillsTabView"
@@ -21,7 +24,9 @@ export function CustomizePanel() {
   const [debouncedSearch, setDebouncedSearch] = useState("")
 
   const [discoverItems, setDiscoverItems] = useState<McpConnectorItem[]>([])
-  const [yourItems, setYourItems] = useState<McpConnectorItem[]>([])
+  const [connections, setConnections] = useState<McpConnection[] | null>(null)
+  const [connectionsError, setConnectionsError] = useState<string | null>(null)
+  const [isSavingConnection, setIsSavingConnection] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [isLoadingInitial, setIsLoadingInitial] = useState(false)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
@@ -31,9 +36,7 @@ export function CustomizePanel() {
   const [isLoadingDetail, setIsLoadingDetail] = useState(false)
 
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false)
-  const [isCustomModalOpen, setIsCustomModalOpen] = useState(false)
-  const [customName, setCustomName] = useState("")
-  const [customUrl, setCustomUrl] = useState("")
+  const [connectorDraft, setConnectorDraft] = useState<ConnectorDraft | null>(null)
 
   const addMenuRef = useRef<HTMLDivElement>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -140,8 +143,6 @@ export function CustomizePanel() {
   const handleOpenConnectorDetail = async (connector: McpConnectorItem) => {
     setSelectedConnector(connector)
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" })
-    if (connector.isCustom) return
-
     setIsLoadingDetail(true)
     try {
       const targetVersion = connector.version || "latest"
@@ -159,64 +160,70 @@ export function CustomizePanel() {
     }
   }
 
+  useEffect(() => {
+    window.desktop.listMcpConnections().then(setConnections, (error: unknown) => {
+      setConnectionsError(error instanceof Error ? error.message : DESKTOP_MESSAGES.CUSTOMIZE.CONNECTORS_LOAD_FAILED)
+    })
+  }, [])
+
   const isConnectorAdded = useCallback(
-    (serverName: string) => yourItems.some((item) => item.serverName === serverName),
-    [yourItems],
+    (serverName: string) => connections?.some((item) => item.registryName === serverName) ?? false,
+    [connections],
   )
 
-  const handleToggleConnector = (connector: McpConnectorItem) => {
-    const exists = isConnectorAdded(connector.serverName)
-    if (exists) {
-      setYourItems((prev) => prev.filter((item) => item.serverName !== connector.serverName))
-      toast.info(DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_REMOVED(connector.title))
-    } else {
-      setYourItems((prev) => [connector, ...prev])
-      toast.success(DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_CONNECTED(connector.title))
-    }
-  }
-
-  const handleCreateCustomConnector = (event: FormEvent) => {
-    event.preventDefault()
-    const trimmedName = customName.trim()
-    const trimmedUrl = customUrl.trim()
-    if (!trimmedName || !trimmedUrl) return
-
-    const slug = trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "custom"
-    const customItem: McpConnectorItem = {
-      id: `custom/${slug}@latest`,
-      serverName: `custom/${slug}-${Date.now()}`,
-      version: "1.0.0",
-      title: trimmedName,
-      description: `Custom MCP server endpoint at ${trimmedUrl}`,
-      author: "Custom",
-      category: "Remote connector",
-      signInRequired: true,
-      connectorUrl: trimmedUrl,
-      publishedAt: new Date().toISOString(),
-      websiteUrl: trimmedUrl,
-      tools: ["list_tools", "call_tool", "read_resource"],
-      isCustom: true,
-    }
-
-    setYourItems((prev) => [customItem, ...prev])
-    setCustomName("")
-    setCustomUrl("")
-    setIsCustomModalOpen(false)
+  const showYourConnectors = () => {
+    setSelectedConnector(null)
     openCustomize("connectors")
     setSubTab("yours")
-    toast.success(DESKTOP_MESSAGES.CUSTOMIZE.CUSTOM_CONNECTOR_ADDED(trimmedName))
   }
 
-  const filteredYourItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    if (!q) return yourItems
-    return yourItems.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        item.author.toLowerCase().includes(q),
-    )
-  }, [yourItems, searchQuery])
+  // An added card only navigates, so a stray click never deletes saved settings
+  const handleConnect = (connector: McpConnectorItem) => {
+    if (isConnectorAdded(connector.serverName)) showYourConnectors()
+    else setConnectorDraft(draftFromRegistry(connector))
+  }
+
+  const handleSaveConnection = async (input: McpConnectionInput) => {
+    const next = await window.desktop.saveMcpConnection(input)
+    // null means the user cancelled the confirmation, keep the form open
+    if (!next) return
+    setConnections(next)
+    setConnectionsError(null)
+    setConnectorDraft(null)
+    showYourConnectors()
+    toast.success(DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_SAVED(input.displayName))
+  }
+
+  const changeConnection = async (change: () => Promise<McpConnection[]>, successMessage: string) => {
+    setIsSavingConnection(true)
+    try {
+      setConnections(await change())
+      setConnectionsError(null)
+      toast.info(successMessage)
+    } catch (error) {
+      setConnectionsError(error instanceof Error ? error.message : DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_SAVE_FAILED)
+    } finally {
+      setIsSavingConnection(false)
+    }
+  }
+
+  const handleEditConnection = (connection: McpConnection) => {
+    setConnectorDraft({
+      id: connection.id,
+      displayName: connection.displayName,
+      transport: connection.transport,
+      url: connection.url ?? "",
+      command: connection.command ?? "",
+      args: (connection.args ?? []).join("\n"),
+      registryName: connection.registryName,
+      savedSecretNames: connection.secretNames,
+    })
+  }
+
+  const handleRemoveConnection = (connection: McpConnection) => {
+    if (!window.confirm(`Remove ${connection.displayName} and its saved secrets?`)) return
+    void changeConnection(() => window.desktop.removeMcpConnection(connection.id), DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_REMOVED(connection.displayName))
+  }
 
   const relatedConnectors = useMemo(() => {
     if (!selectedConnector) return []
@@ -238,7 +245,7 @@ export function CustomizePanel() {
           relatedConnectors={relatedConnectors}
           isConnectorAdded={isConnectorAdded}
           onBack={() => setSelectedConnector(null)}
-          onToggleConnect={handleToggleConnector}
+          onToggleConnect={handleConnect}
           onOpenDetail={(item) => void handleOpenConnectorDetail(item)}
         />
       ) : (
@@ -300,7 +307,7 @@ export function CustomizePanel() {
                           className={styles.addDropdownItem}
                           onClick={() => {
                             setIsAddMenuOpen(false)
-                            setIsCustomModalOpen(true)
+                            setConnectorDraft(EMPTY_DRAFT)
                           }}
                         >
                           <PlusIcon size={14} />
@@ -318,11 +325,24 @@ export function CustomizePanel() {
             <SkillsTabView />
           ) : mainTab === "lsp" ? (
             <LanguageServersTabView />
+          ) : subTab === "yours" ? (
+            <MyConnectorsView
+              connections={connections}
+              error={connectionsError}
+              searchQuery={searchQuery}
+              isSaving={isSavingConnection}
+              onToggle={(connection, enabled) =>
+                void changeConnection(
+                  () => window.desktop.setMcpConnectionEnabled(connection.id, enabled),
+                  DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_TOGGLED(connection.displayName, enabled),
+                )
+              }
+              onEdit={handleEditConnection}
+              onRemove={handleRemoveConnection}
+            />
           ) : (
             <ConnectorsTabView
-              subTab={subTab}
               discoverItems={discoverItems}
-              filteredYourItems={filteredYourItems}
               isLoadingInitial={isLoadingInitial}
               isLoadingMore={isLoadingMore}
               isSearchTooShort={isDiscoverSearchTooShort}
@@ -331,20 +351,17 @@ export function CustomizePanel() {
               sentinelRef={sentinelRef}
               isConnectorAdded={isConnectorAdded}
               onOpenDetail={(item) => void handleOpenConnectorDetail(item)}
-              onToggleConnect={handleToggleConnector}
+              onToggleConnect={handleConnect}
             />
           )}
         </div>
       )}
 
-      {isCustomModalOpen && (
+      {connectorDraft && (
         <AddCustomConnectorModal
-          name={customName}
-          url={customUrl}
-          onChangeName={setCustomName}
-          onChangeUrl={setCustomUrl}
-          onClose={() => setIsCustomModalOpen(false)}
-          onSubmit={handleCreateCustomConnector}
+          draft={connectorDraft}
+          onClose={() => setConnectorDraft(null)}
+          onSave={handleSaveConnection}
         />
       )}
     </div>

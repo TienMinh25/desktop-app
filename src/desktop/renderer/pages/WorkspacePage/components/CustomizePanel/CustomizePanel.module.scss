@@ -800,6 +800,8 @@
 .modalCard {
   width: 100%;
   max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
   background: $bg-elevated;
   border: 1px solid $border-color;
   border-radius: 16px;
@@ -912,22 +914,6 @@
   }
 }
 
-.modalReportLine {
-  font-size: 13.5px;
-  color: rgba(255, 255, 255, 0.64);
-  margin: 0;
-
-  a {
-    color: #60a5fa;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  :global([data-theme="light"]) & {
-    color: $text-secondary;
-  }
-}
-
 .modalFooter {
   display: flex;
   align-items: center;
@@ -973,4 +959,24 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+}
+
+.modalTextarea {
+  height: auto;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.secretRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modalError {
+  margin: 0;
+  color: #ef4444;
+  font-size: 12.5px;
 }

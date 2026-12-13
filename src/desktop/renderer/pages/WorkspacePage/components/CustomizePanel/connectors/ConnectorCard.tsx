@@ -30,7 +30,7 @@ export function ConnectorCard({
       <button
         type="button"
         className={`${styles.cardPlusBtn} ${isAdded ? styles.addedBtn : ""}`}
-        title={isAdded ? "Connected" : `Add ${item.title}`}
+        title={isAdded ? "Added, open Your connectors" : `Add ${item.title}`}
         onClick={(e) => {
           e.stopPropagation()
           onToggleConnect(item)

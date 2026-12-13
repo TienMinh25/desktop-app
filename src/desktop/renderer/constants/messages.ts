@@ -66,9 +66,11 @@ export const DESKTOP_MESSAGES = {
   },
   CUSTOMIZE: {
     LOAD_CONNECTORS_FAILED: "Could not load more connectors",
-    CONNECTOR_CONNECTED: (title: string) => `Connected ${title}`,
+    CONNECTOR_SAVED: (name: string) => `Saved ${name}. It is used from your next message.`,
+    CONNECTOR_TOGGLED: (name: string, enabled: boolean) => `${name} ${enabled ? "enabled" : "disabled"}`,
+    CONNECTOR_SAVE_FAILED: "Could not save connectors",
+    CONNECTORS_LOAD_FAILED: "Could not load your connectors",
     CONNECTOR_REMOVED: (title: string) => `Removed ${title} from your connectors`,
-    CUSTOM_CONNECTOR_ADDED: (name: string) => `Added custom connector "${name}"`,
     LSP_RECHECKED: "Language servers checked again",
     LSP_LOAD_FAILED: "Could not load language servers",
     LSP_SAVE_FAILED: "Could not save language-server settings",
@@ -353,10 +355,17 @@ export const DESKTOP_MESSAGE_CATALOG: ReadonlyArray<DesktopMessageDoc> = [
   },
   {
     category: "Customize",
-    key: "CUSTOMIZE.CONNECTOR_CONNECTED",
-    text: DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_CONNECTED("{title}"),
+    key: "CUSTOMIZE.CONNECTOR_SAVED",
+    text: DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_SAVED("{name}"),
     where: "CustomizePanel.tsx",
-    description: "Toast báo đã kết nối connector thành công.",
+    description: "Toast báo đã lưu connector.",
+  },
+  {
+    category: "Customize",
+    key: "CUSTOMIZE.CONNECTOR_TOGGLED",
+    text: DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_TOGGLED("{name}", true),
+    where: "CustomizePanel.tsx",
+    description: "Toast báo đã bật hoặc tắt connector.",
   },
   {
     category: "Customize",
@@ -364,13 +373,6 @@ export const DESKTOP_MESSAGE_CATALOG: ReadonlyArray<DesktopMessageDoc> = [
     text: DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_REMOVED("{title}"),
     where: "CustomizePanel.tsx",
     description: "Toast báo đã gỡ connector khỏi danh sách.",
-  },
-  {
-    category: "Customize",
-    key: "CUSTOMIZE.CUSTOM_CONNECTOR_ADDED",
-    text: DESKTOP_MESSAGES.CUSTOMIZE.CUSTOM_CONNECTOR_ADDED("{name}"),
-    where: "CustomizePanel.tsx",
-    description: "Toast báo đã thêm custom connector thành công.",
   },
   {
     category: "Customize",

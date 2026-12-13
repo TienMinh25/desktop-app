@@ -1,0 +1,35 @@
+import type { McpConnectorItem } from "../../../../../../../contracts/mcp-registry"
+
+export interface ConnectorDraft {
+  id?: number
+  displayName: string
+  transport: "stdio" | "http"
+  url: string
+  command: string
+  // One argument per line
+  args: string
+  registryName?: string
+  savedSecretNames: string[]
+}
+
+export const EMPTY_DRAFT: ConnectorDraft = { displayName: "", transport: "http", url: "", command: "", args: "", savedSecretNames: [] }
+
+const PACKAGE_RUNNERS: Record<string, { command: string; flags: string[] }> = {
+  npm: { command: "npx", flags: ["-y"] },
+  pypi: { command: "uvx", flags: [] },
+}
+
+// Prefills the form from a registry card, the user reviews it before anything is saved
+export function draftFromRegistry(item: McpConnectorItem): ConnectorDraft {
+  const draft = { ...EMPTY_DRAFT, displayName: item.title.slice(0, 80), registryName: item.serverName }
+  const pkg = /^([a-z]+):\/\/(.+)$/.exec(item.connectorUrl)
+  const runner = pkg ? PACKAGE_RUNNERS[pkg[1]!] : undefined
+  // An identifier starting with "-" would be read by the runner as an option
+  if (runner && !pkg![2]!.startsWith("-")) {
+    return { ...draft, transport: "stdio", command: runner.command, args: [...runner.flags, pkg![2]!].join("\n") }
+  }
+  // Without a remote or a package the registry mapper falls back to a web page, which is not an MCP endpoint
+  const isWebPage = item.connectorUrl === item.repositoryUrl || item.connectorUrl.includes("/servers/")
+  if (/^https?:\/\//.test(item.connectorUrl) && !isWebPage) return { ...draft, url: item.connectorUrl }
+  return draft
+}

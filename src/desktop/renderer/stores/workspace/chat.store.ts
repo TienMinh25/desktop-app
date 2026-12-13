@@ -491,6 +491,7 @@ export const useChatStore = createAppStore<ChatStoreState>("ChatStore", (set, ge
         )
         return
       case HARNESS_EVENT_TYPES.CONTEXT_WARNING:
+      case HARNESS_EVENT_TYPES.MCP_WARNING:
         set(
           (state) => ({
             turns: updateMatchingTurn(state.turns, event.sessionId, event.requestId, (turn) => ({
