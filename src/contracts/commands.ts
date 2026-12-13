@@ -2,6 +2,7 @@ import type { ApprovalMode } from "./permissions"
 import { z } from "zod"
 import { HARNESS_COMMAND_TYPES } from "./message-types"
 import { LspServerConfigSchema } from "./lsp"
+import { McpServerConfigSchema } from "./mcp-server-config"
 
 const shortId = z.string().max(199)
 
@@ -54,8 +55,13 @@ export const LspConfigureCommandSchema = z.object({
   servers: z.array(LspServerConfigSchema).max(64),
 }).strict()
 
+export const McpConfigureCommandSchema = z.object({
+  type: z.literal(HARNESS_COMMAND_TYPES.MCP_CONFIGURE),
+  servers: z.array(McpServerConfigSchema).max(64),
+}).strict()
+
 export const HarnessCommandSchema = z.discriminatedUnion("type", [
-  PingCommandSchema, SubmitPromptCommandSchema, CancelChatCommandSchema, DeleteSessionCommandSchema, PermissionResponseCommandSchema, QuestionResponseCommandSchema, LspConfigureCommandSchema,
+  PingCommandSchema, SubmitPromptCommandSchema, CancelChatCommandSchema, DeleteSessionCommandSchema, PermissionResponseCommandSchema, QuestionResponseCommandSchema, LspConfigureCommandSchema, McpConfigureCommandSchema,
 ])
 
 export type PromptImageAttachment = z.infer<typeof PromptImageAttachmentSchema>
@@ -66,5 +72,6 @@ export type DeleteSessionCommand = z.infer<typeof DeleteSessionCommandSchema>
 export type PermissionResponseCommand = z.infer<typeof PermissionResponseCommandSchema>
 export type QuestionResponseCommand = z.infer<typeof QuestionResponseCommandSchema>
 export type LspConfigureCommand = z.infer<typeof LspConfigureCommandSchema>
+export type McpConfigureCommand = z.infer<typeof McpConfigureCommandSchema>
 export type HarnessCommand = z.infer<typeof HarnessCommandSchema>
 

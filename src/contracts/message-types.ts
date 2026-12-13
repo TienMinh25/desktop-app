@@ -6,6 +6,7 @@ export const HARNESS_COMMAND_TYPES = {
   PERMISSION_RESPOND: "permission.respond",
   QUESTION_RESPOND: "question.respond",
   LSP_CONFIGURE: "lsp.configure",
+  MCP_CONFIGURE: "mcp.configure",
 } as const
 
 export const HARNESS_EVENT_TYPES = {
@@ -18,6 +19,7 @@ export const HARNESS_EVENT_TYPES = {
   CHAT_QUEUED: "chat.queued",
   CHAT_STARTED: "chat.started",
   CONTEXT_WARNING: "context.warning",
+  MCP_WARNING: "mcp.warning",
   PERMISSION_REQUIRED: "permission.required",
   QUESTION_REQUIRED: "question.required",
   TODO_UPDATED: "todo.updated",

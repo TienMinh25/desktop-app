@@ -49,6 +49,11 @@ export interface ContextWarningEvent extends SessionEvent {
   message: string
 }
 
+export interface McpWarningEvent extends SessionEvent {
+  type: typeof HARNESS_EVENT_TYPES.MCP_WARNING
+  message: string
+}
+
 export interface PermissionRequiredEvent extends SessionEvent {
   type: typeof HARNESS_EVENT_TYPES.PERMISSION_REQUIRED
   permissionRequestId: string
@@ -93,4 +98,4 @@ export interface ToolFailedEvent extends SessionEvent {
   message: string
 }
 
-export type HarnessEvent = PongEvent | HarnessReadyEvent | HarnessExitedEvent | AssistantDeltaEvent | ChatCompletedEvent | ChatQueuedEvent | ChatStartedEvent | ChatFailedEvent | ContextWarningEvent | PermissionRequiredEvent | QuestionRequiredEvent | TodoUpdatedEvent | ToolStartedEvent | ToolCompletedEvent | ToolFailedEvent
+export type HarnessEvent = PongEvent | HarnessReadyEvent | HarnessExitedEvent | AssistantDeltaEvent | ChatCompletedEvent | ChatQueuedEvent | ChatStartedEvent | ChatFailedEvent | ContextWarningEvent | McpWarningEvent | PermissionRequiredEvent | QuestionRequiredEvent | TodoUpdatedEvent | ToolStartedEvent | ToolCompletedEvent | ToolFailedEvent
