@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { expect, test } from "bun:test"
 import { createSession, deleteSession, isSessionInAssignedProject, listProjects, listSessions, renameSession, searchSidebar, SessionRunningError, syncProjects } from "../../src/desktop/main/project-session-store"
+import { getDepartmentId } from "../../src/desktop/main/metrics/store"
 import { SqliteTurnStore } from "../../src/harness/session/sqlite-turn-store"
 import { configureConnection, migrate, type Db } from "../../src/infrastructure/db/sqlite"
 
@@ -30,6 +31,25 @@ test("syncProjects upserts, unassigns missing projects and assigns them again", 
   ])
   syncProjects(db, [{ id: 101, key: "P-101", name: "Formbuilder v2" }, { id: 102, key: "P-102", name: "CRM" }], 3000)
   expect(listProjects(db).every((p) => p.isAssigned)).toBe(true)
+})
+
+test("syncProjects stores department_id and updates it on the next sync", () => {
+  const db = memoryDb()
+  syncProjects(db, [{ id: 42, key: "P-42", name: "Alpha", departmentId: 7 }], 1000)
+  expect(getDepartmentId(db, 42)).toBe(7)
+  syncProjects(db, [{ id: 42, key: "P-42", name: "Alpha", departmentId: 9 }], 2000)
+  expect(getDepartmentId(db, 42)).toBe(9)
+  expect(listProjects(db)[0]).not.toHaveProperty("departmentId")
+  expect(listProjects(db)[0]).not.toHaveProperty("department_id")
+})
+
+test("syncProjects without a department leaves the stored one alone", () => {
+  const db = memoryDb()
+  syncProjects(db, [{ id: 42, key: "P-42", name: "Alpha", departmentId: 7 }], 1000)
+  syncProjects(db, [{ id: 42, key: "P-42", name: "Alpha", departmentId: null }], 2000)
+  expect(getDepartmentId(db, 42)).toBe(7)
+  syncProjects(db, [{ id: 42, key: "P-42", name: "Alpha" }], 3000)
+  expect(getDepartmentId(db, 42)).toBe(7)
 })
 
 test("isSessionInAssignedProject blocks chat once the project is unassigned, and for unknown sessions", () => {

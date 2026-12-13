@@ -69,6 +69,7 @@ const runtime = new HarnessRuntime({
     mcpRegistered = true
   },
   emit(event: HarnessEvent) { parentPort.postMessage(event) },
+  emitMetric(event) { parentPort.postMessage(event) },
 })
 
 parentPort.on("message", (messageEvent) => {

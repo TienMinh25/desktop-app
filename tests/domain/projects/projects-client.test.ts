@@ -10,7 +10,7 @@ const tokenProvider = {
 }
 
 // Shape of the real GET /api/v2/projects?source=desktop-app response
-function page(projects: Array<{ id: number; key: string; name: string; is_active?: boolean }>, hasNext: boolean, code = "0000", totalPages = 2) {
+function page(projects: Array<{ id: number; key: string; name: string; is_active?: boolean; department_id?: number | null }>, hasNext: boolean, code = "0000", totalPages = 2) {
   return {
     data: projects.map((project) => ({ department_id: 7, is_active: true, ...project })),
     metadata: { code, pagination: { page: 1, limit: 50, total_items: projects.length, total_pages: totalPages, has_next: hasNext, has_previous: false } },
@@ -32,8 +32,8 @@ test("fetchProjects sends the login token and walks every page", async () => {
     page([{ id: 7, key: "P-7", name: "CRM" }], false),
   ])
   expect(await fetchProjects(http)).toEqual([
-    { id: 42, key: "P-1460", name: "Innocellent" },
-    { id: 7, key: "P-7", name: "CRM" },
+    { id: 42, key: "P-1460", name: "Innocellent", departmentId: 7 },
+    { id: 7, key: "P-7", name: "CRM", departmentId: 7 },
   ])
   expect(seen).toEqual([
     { url: "https://company.test/api/v2/projects?source=desktop-app&page=1&page_size=50", authorization: "Bearer login-token" },
@@ -48,7 +48,23 @@ test("fetchProjects rejects a response whose code is not 0000", async () => {
 
 test("fetchProjects leaves out inactive projects", async () => {
   const { http } = backend([page([{ id: 42, key: "P-1460", name: "Innocellent" }, { id: 9, key: "P-9", name: "Old", is_active: false }], false)])
-  expect(await fetchProjects(http)).toEqual([{ id: 42, key: "P-1460", name: "Innocellent" }])
+  expect(await fetchProjects(http)).toEqual([{ id: 42, key: "P-1460", name: "Innocellent", departmentId: 7 }])
+})
+
+test("fetchProjects keeps department_id", async () => {
+  const { http } = backend([page([{ id: 42, key: "P-1460", name: "Innocellent", department_id: 7 }], false)])
+  expect(await fetchProjects(http)).toEqual([expect.objectContaining({ id: 42, departmentId: 7 })])
+})
+
+test("fetchProjects accepts a project without department_id", async () => {
+  const { http } = backend([page([
+    { id: 42, key: "P-1460", name: "Innocellent", department_id: undefined },
+    { id: 43, key: "P-1461", name: "CRM", department_id: null },
+  ], false)])
+  expect(await fetchProjects(http)).toEqual([
+    expect.objectContaining({ id: 42, departmentId: null }),
+    expect.objectContaining({ id: 43, departmentId: null }),
+  ])
 })
 
 test("fetchProjects rejects a page without full pagination", async () => {

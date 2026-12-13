@@ -35,7 +35,7 @@ test("migrate creates the schema once", () => {
   const db = memoryDb()
   migrate(db)
   expect(userVersion(db)).toBe(MIGRATIONS.length)
-  expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get()).toEqual({ n: 11 })
+  expect(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get()).toEqual({ n: 15 })
 })
 
 test("migrate runs only the missing versions", () => {
@@ -77,9 +77,9 @@ function seedSession(db: Db, sessionId = "s1") {
   db.prepare("INSERT INTO sessions (id, project_id, directory, title, created_at, updated_at) VALUES (?, 1, '/tmp', 't', 1, 1)").run(sessionId)
 }
 
-test("migrate v0 to v3 adds turn state columns, media_blob, and artifacts.sha256", () => {
+test("migrate v0 to v4 adds turn state columns, media_blob, and artifacts.sha256", () => {
   const db = memoryDb()
-  expect(userVersion(db)).toBe(3)
+  expect(userVersion(db)).toBe(4)
 
   const messageColumns = (db.prepare("SELECT name FROM pragma_table_info('messages')").all() as Array<{ name: string }>).map((row) => row.name)
   expect(messageColumns).toContain("state")
@@ -94,7 +94,7 @@ test("migrate v0 to v3 adds turn state columns, media_blob, and artifacts.sha256
   expect(blobColumns).toEqual(["sha256", "mime", "bytes", "width", "height", "data", "created_at"])
 })
 
-test("migrate v1 to v3 preserves existing message rows with NULL state", () => {
+test("migrate v1 to v4 preserves existing message rows with NULL state", () => {
   const db = new Database(":memory:") as unknown as Db
   configureConnection(db)
   migrate(db, [MIGRATIONS[0]!])
@@ -102,7 +102,7 @@ test("migrate v1 to v3 preserves existing message rows with NULL state", () => {
   db.exec(`INSERT INTO messages (session_id, seq, role, parts_json, updated_at) VALUES ('s1', 1, 'user', '{"v":1,"parts":[{"type":"text","text":"hi"}]}', 1)`)
 
   migrate(db, MIGRATIONS)
-  expect(userVersion(db)).toBe(3)
+  expect(userVersion(db)).toBe(4)
   expect(
     db.prepare("SELECT state, client_request_id, error_message, workspace_path FROM messages WHERE session_id = 's1' AND seq = 1").get(),
   ).toEqual({
@@ -169,7 +169,7 @@ function childRows(db: Db) {
 test("v3 preserves messages, artifacts and every session child while rebuilding project IDs", () => {
   const db = versionTwoDb()
   const before = childRows(db)
-  migrate(db)
+  migrate(db, MIGRATIONS.slice(0, 3))
   expect(userVersion(db)).toBe(3)
   expect(db.prepare("SELECT *, typeof(id) AS storage FROM projects").get()).toEqual({
     id: 42, key: "P-42", name: "Project", is_assigned: 0, sort_order: 7, fetched_at: 10, last_opened_at: 11, storage: "integer",
@@ -194,7 +194,7 @@ for (const invalid of ["abc", "0", "-1", "1.5", "42x", "0x10", "1e2", " 42", "04
   test(`v3 rejects invalid project ID ${JSON.stringify(invalid)} and rolls back to v2`, () => {
     const db = versionTwoDb(invalid)
     const before = childRows(db)
-    expect(() => migrate(db)).toThrow(/project_id_must_be_positive_safe_integer/)
+    expect(() => migrate(db, MIGRATIONS.slice(0, 3))).toThrow(/project_id_must_be_positive_safe_integer/)
     expect(userVersion(db)).toBe(2)
     expect(db.prepare("SELECT id, typeof(id) AS storage FROM projects").get()).toEqual({ id: invalid, storage: "text" })
     expect(db.prepare("SELECT project_id, typeof(project_id) AS storage FROM sessions").get()).toEqual({ project_id: invalid, storage: "text" })
@@ -209,7 +209,7 @@ test("v3 foreign_key_check failure rolls back the rebuild and restores enforceme
   const db = versionTwoDb()
   db.exec("PRAGMA foreign_keys = OFF; UPDATE sessions SET project_id = '43'; PRAGMA foreign_keys = ON;")
   const before = childRows(db)
-  expect(() => migrate(db)).toThrow("Project ID migration failed foreign_key_check")
+  expect(() => migrate(db, MIGRATIONS.slice(0, 3))).toThrow("Project ID migration failed foreign_key_check")
   expect(userVersion(db)).toBe(2)
   expect(childRows(db)).toEqual(before)
   expect(db.prepare("SELECT id, typeof(id) AS storage FROM projects").get()).toEqual({ id: "42", storage: "text" })
@@ -219,7 +219,7 @@ test("v3 foreign_key_check failure rolls back the rebuild and restores enforceme
 test("v3 refuses a nested transaction before changing foreign key enforcement", () => {
   const db = versionTwoDb()
   db.transaction(() => {
-    expect(() => migrate(db)).toThrow("outside an existing transaction")
+    expect(() => migrate(db, MIGRATIONS.slice(0, 3))).toThrow("outside an existing transaction")
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 })
     expect(userVersion(db)).toBe(2)
   })()
@@ -228,7 +228,7 @@ test("v3 refuses a nested transaction before changing foreign key enforcement", 
 test("v3 restores an initially disabled foreign key setting after successful migration", () => {
   const db = versionTwoDb()
   db.exec("PRAGMA foreign_keys = OFF")
-  migrate(db)
+  migrate(db, MIGRATIONS.slice(0, 3))
   expect(userVersion(db)).toBe(3)
   expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 0 })
   expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([])

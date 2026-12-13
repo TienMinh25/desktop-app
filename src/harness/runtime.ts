@@ -1,3 +1,4 @@
+import { METRIC_EVENT_TYPES, type HarnessMetricEvent } from "../contracts/metric-events"
 import { homedir } from "node:os"
 import { isAbsolute, resolve } from "node:path"
 import type { CancelChatCommand, DeleteSessionCommand, SubmitPromptCommand } from "../contracts/commands"
@@ -23,6 +24,7 @@ export interface HarnessRuntimeOptions {
   ensureMcpToolsRegistered?(workspacePath: string): Promise<void>
   askUser?(question: UserQuestion): Promise<string>
   cancelQuestionsForSession?(sessionId: string): void
+  emitMetric?(event: HarnessMetricEvent): void
   emit(event: HarnessEvent): void
   platform?: string
   now?: () => Date
@@ -133,6 +135,13 @@ export class HarnessRuntime {
 
   private async runPrompt(command: SubmitPromptCommand): Promise<void> {
     const emit = this.options.emit
+    const metric = (event: HarnessMetricEvent): void => {
+      try {
+        this.options.emitMetric?.(event)
+      } catch {
+        return
+      }
+    }
     const fail = (message: string) => this.emitFailure(command, message)
 
     const workspacePath = resolveWorkspacePath(command.workspacePath, homedir())
@@ -144,6 +153,9 @@ export class HarnessRuntime {
     let model: ChatModel | undefined
     let turn: TurnHandle | undefined
     let finished = false
+    let finalAnswer = ""
+    let aborted: AbortSignal | undefined
+    let projectId: number | undefined
     let currentRoundText = ""
 
     try {
@@ -156,14 +168,25 @@ export class HarnessRuntime {
       })
       if (!begun.created) return
       turn = begun.turn
+      projectId = begun.projectId
       // Created right after the turn opens so a cancel during snapshot loading is not lost
       const abortController = new AbortController()
+      aborted = abortController.signal
       this.sessionAbortControllers.set(command.sessionId, abortController)
       emit({
         type: HARNESS_EVENT_TYPES.CHAT_STARTED,
         requestId: command.requestId,
         sessionId: command.sessionId,
         prompt: command.prompt,
+      })
+
+      metric({
+        type: METRIC_EVENT_TYPES.TURN_STARTED,
+        requestId: command.requestId,
+        sessionId: command.sessionId,
+        projectId: begun.projectId,
+        modelName: command.model,
+        occurredAt: (this.options.now?.() ?? new Date()).toISOString(),
       })
 
       environment = this.options.createExecutionEnvironment(workspacePath)
@@ -175,6 +198,22 @@ export class HarnessRuntime {
         requestId: command.requestId,
         sessionId: command.sessionId,
         environment: activeEnvironment,
+        reportFileWritten: this.options.emitMetric ? (change) => {
+          if (!change.callId) return
+          metric({
+            type: METRIC_EVENT_TYPES.FILE_WRITTEN,
+            requestId: command.requestId,
+            callId: change.callId,
+            projectId: begun.projectId,
+            modelName: command.model,
+            filePath: change.path,
+            ...(change.sourcePath !== undefined ? { sourcePath: change.sourcePath } : {}),
+            ...(change.before !== undefined ? { before: change.before } : {}),
+            ...(change.after !== undefined ? { after: change.after } : {}),
+            ...(change.tooLarge !== undefined ? { tooLarge: change.tooLarge } : {}),
+            occurredAt: (this.options.now?.() ?? new Date()).toISOString(),
+          })
+        } : undefined,
         todoScope,
         updateTodos: (items) => {
           const todos = this.todoStates.upsert(todoScope.id, command.sessionId, items)
@@ -259,6 +298,15 @@ export class HarnessRuntime {
         onToolFailed(toolCallId, toolName, message) { emit({ type: HARNESS_EVENT_TYPES.TOOL_FAILED, requestId: command.requestId, sessionId: command.sessionId, toolCallId, toolName, message }) },
       })
 
+      finalAnswer = result.finalBatch.flatMap((item) => {
+        if (item.type !== "message" || item.role !== "assistant") return []
+        if (typeof item.content === "string") return [item.content]
+        if (!Array.isArray(item.content)) return []
+        return item.content.flatMap((part: unknown) => {
+          if (!part || typeof part !== "object" || !("type" in part) || part.type !== "output_text") return []
+          return "text" in part && typeof part.text === "string" ? [part.text] : []
+        })
+      }).join("")
       this.options.turns.finishTurn(turn, { items: result.finalBatch, state: "completed" })
       finished = true
       emit({ type: HARNESS_EVENT_TYPES.CHAT_COMPLETED, requestId: command.requestId, sessionId: command.sessionId })
@@ -286,6 +334,17 @@ export class HarnessRuntime {
       }
       fail(message)
     } finally {
+      if (turn && projectId !== undefined) {
+        metric({
+          type: METRIC_EVENT_TYPES.TURN_FINISHED,
+          requestId: command.requestId,
+          projectId,
+          modelName: command.model,
+          status: finished ? "completed" : aborted?.aborted ? "stopped" : "failed",
+          finalAnswer: finished ? finalAnswer : "",
+          occurredAt: (this.options.now?.() ?? new Date()).toISOString(),
+        })
+      }
       this.sessionAbortControllers.delete(command.sessionId)
       try { environment?.close() } catch { /* Keep queue cleanup running if adapter cleanup fails */ }
       try { await model?.close?.() } catch { /* A transport cleanup error must not block the next prompt */ }

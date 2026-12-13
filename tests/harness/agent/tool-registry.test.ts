@@ -63,3 +63,21 @@ it("reports malformed arguments and unknown tool names before executing", async 
   registry.register(tool)
   await expect(registry.execute("read", "{", context(async () => {}), "call-1")).rejects.toThrow("invalid JSON arguments")
 })
+
+it("execute adds the call id to context and reports without mutating the caller", async () => {
+  const registry = new ToolRegistry()
+  const changes: unknown[] = []
+  const ctx = context(async () => {})
+  ctx.reportFileWritten = (change) => { changes.push(change) }
+  registry.register({
+    definition: { type: "function", name: "metric", description: "metric", parameters: { type: "object" } },
+    async execute(_args, toolContext) {
+      expect(toolContext.callId).toBe("call_01")
+      toolContext.reportFileWritten?.({ path: "/w/a.ts", before: "", after: "x" })
+      return "ok"
+    },
+  })
+  await registry.execute("metric", "{}", ctx, "call_01")
+  expect(changes).toEqual([{ path: "/w/a.ts", before: "", after: "x", callId: "call_01" }])
+  expect(ctx.callId).toBeUndefined()
+})

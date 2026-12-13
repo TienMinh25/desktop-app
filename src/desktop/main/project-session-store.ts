@@ -5,16 +5,17 @@ import type { Db } from "../../infrastructure/db/sqlite"
 // Backend list is the source of truth for assignment, missing projects get is_assigned = 0
 // Call only with a successful response, an empty list unassigns every project
 // Returns the projects this sync unassigned, the app tells the user they were removed
-export function syncProjects(db: Db, projects: Pick<ProjectRow, "id" | "key" | "name">[], now = Date.now()): RemovedProject[] {
+export function syncProjects(db: Db, projects: Array<Pick<ProjectRow, "id" | "key" | "name"> & { departmentId?: number | null }>, now = Date.now()): RemovedProject[] {
   const list = JSON.stringify(projects)
   return db.transaction(() => {
     // One statement for the whole list, json_each key is the position in the backend response
     db.prepare(`
-      INSERT INTO projects (id, key, name, is_assigned, sort_order, fetched_at)
-      SELECT json_extract(p.value, '$.id'), json_extract(p.value, '$.key'), json_extract(p.value, '$.name'), 1, p.key, ?
+      INSERT INTO projects (id, key, name, is_assigned, sort_order, fetched_at, department_id)
+      SELECT json_extract(p.value, '$.id'), json_extract(p.value, '$.key'), json_extract(p.value, '$.name'), 1, p.key, ?, json_extract(p.value, '$.departmentId')
       FROM json_each(?) AS p WHERE true
       ON CONFLICT (id) DO UPDATE SET key = excluded.key, name = excluded.name, is_assigned = 1,
-        sort_order = excluded.sort_order, fetched_at = excluded.fetched_at`).run(now, list)
+        sort_order = excluded.sort_order, fetched_at = excluded.fetched_at,
+        department_id = COALESCE(excluded.department_id, projects.department_id)`).run(now, list)
     return db.prepare(`
       UPDATE projects SET is_assigned = 0, fetched_at = ?
       WHERE is_assigned = 1 AND id NOT IN (SELECT json_extract(value, '$.id') FROM json_each(?))

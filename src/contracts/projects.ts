@@ -2,7 +2,7 @@ import { z } from "zod"
 import { API_RESPONSE_CODES, ApiMetadataSchema, ApiPaginationSchema } from "./api-response"
 
 // GET /api/v2/projects?source=desktop-app&page=&page_size=
-const DesktopProjectSchema = z.object({ id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), key: z.string(), name: z.string(), is_active: z.boolean() })
+const DesktopProjectSchema = z.object({ id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), key: z.string(), name: z.string(), is_active: z.boolean(), department_id: z.number().nullable().optional() })
 
 // Pagination is required here, the shared metadata schema has it optional
 export const DesktopProjectsPageSchema = z.object({

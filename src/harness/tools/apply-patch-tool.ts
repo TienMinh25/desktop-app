@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import type { HarnessTool } from "../agent/tool-registry";
-import { definition, objectArgs, permissionRequest, stringArg } from "./tool-utils";
+import { definition, objectArgs, permissionRequest, reportSafely, stringArg } from "./tool-utils";
 
 export const applyPatchTool: HarnessTool = {
   definition: definition(
@@ -43,6 +43,6 @@ export const applyPatchTool: HarnessTool = {
   },
   execute(_value, context, prepared) {
     const data = prepared as { patchText: string; authorizedPaths: string[] };
-    return context.environment.applyPatch(data.patchText, data.authorizedPaths);
+    return context.environment.applyPatch(data.patchText, data.authorizedPaths, (change) => reportSafely(context, change))
   },
 };

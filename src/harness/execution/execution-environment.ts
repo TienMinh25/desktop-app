@@ -1,3 +1,4 @@
+import type { FileWrite } from "../agent/tool-registry"
 export interface ResolvedPath {
   path: string;
   insideWorkspace: boolean;
@@ -65,7 +66,7 @@ export interface ExecutionEnvironment {
     root?: string,
   ): Promise<TextSearchResult>;
   validatePatch(patch: string): string[];
-  applyPatch(patch: string, authorizedPaths?: string[]): Promise<string>;
+  applyPatch(patch: string, authorizedPaths?: string[], onFileWritten?: (change: FileWrite) => void): Promise<string>
   runCommand(command: string, timeoutMs?: number): Promise<CommandResult>;
   close(): void;
 }

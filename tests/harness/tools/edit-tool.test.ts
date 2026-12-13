@@ -68,3 +68,23 @@ it("rejects empty oldString and no-op replacements", async () => {
     await expect(editTool.execute(args, testContext.context, prepared.data)).rejects.toThrow("no changes")
   } finally { await testContext.cleanup() }
 })
+
+it("edit reports original and updated text only after a successful write", async () => {
+  const t = await createToolTestContext()
+  try {
+    const path = (await t.context.environment.resolvePath("metric.txt", true)).path
+    await writeFile(path, "old")
+    const args = { path, oldString: "old", newString: "new" }
+    const prepared = await editTool.prepare!(args, t.context)
+    await editTool.execute(args, t.context, prepared.data)
+    expect(t.fileWrites).toEqual([{ path, before: "old", after: "new" }])
+    await expect(editTool.execute(args, t.context, prepared.data)).rejects.toThrow("not found")
+    expect(t.fileWrites).toHaveLength(1)
+    const next = { path, oldString: "new", newString: "é".repeat(524_289) }
+    await editTool.execute(next, t.context, (await editTool.prepare!(next, t.context)).data)
+    expect(t.fileWrites[1]).toEqual({ path, tooLarge: true })
+    t.context.reportFileWritten = () => { throw new Error("boom") }
+    const last = { path, oldString: next.newString, newString: "done" }
+    await expect(editTool.execute(last, t.context, (await editTool.prepare!(last, t.context)).data)).resolves.toContain("Edited")
+  } finally { await t.cleanup() }
+})

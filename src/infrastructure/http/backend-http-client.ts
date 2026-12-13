@@ -146,7 +146,7 @@ export class BackendHttpClient {
 
     return async (input, init) => {
       const url = resolveRequestUrl(input, new URL(`${this.backendOrigin}/`))
-      if (url.origin !== this.backendOrigin || !/^\/api\/v[12]\//.test(url.pathname)) {
+      if (url.origin !== this.backendOrigin || !/^\/api\/v[123]\//.test(url.pathname)) {
         throw new Error("Backend clients can only request versioned routes on the configured backend origin")
       }
       if (isPublicAuthPath(url.pathname)) return fetchImpl(input, init)
@@ -201,7 +201,7 @@ function resolveBackendUrl(backendOrigin: string, path: string): string {
     throw new Error("Backend API path is invalid")
   }
   const url = new URL(relativePath, `${backendOrigin}/`)
-  if (url.origin !== backendOrigin || !/^\/api\/v[12]\//.test(url.pathname)) {
+  if (url.origin !== backendOrigin || !/^\/api\/v[123]\//.test(url.pathname)) {
     throw new Error("Backend API path must use a supported versioned API route")
   }
   return url.toString()

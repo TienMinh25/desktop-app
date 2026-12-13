@@ -1,3 +1,4 @@
+import type { HarnessMetricEvent } from "../../../src/contracts/metric-events"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1057,3 +1058,112 @@ it("Stop cancels the running turn: stored as failed Cancelled, chat.failed emitt
   ]);
   expect(events.find((e) => e.type === "chat.failed")).toMatchObject({ message: "Cancelled" });
 });
+
+for (const scenario of ["completed", "failed", "stopped", "duplicate", "throws", "save-failed", "setup-failed"]) {
+  it(`turn metrics: ${scenario}`, async () => {
+    const metrics: HarnessMetricEvent[] = []
+    const events: HarnessEvent[] = []
+    const turns = new InMemoryTurnStore(42)
+    const tools = new ToolRegistry()
+    tools.register({
+      definition: { type: "function", name: "metric", description: "metric", parameters: { type: "object" } },
+      async execute(_args, context) {
+        context.reportFileWritten?.({ path: "/w/a.ts", before: "", after: "x" })
+        return "ok"
+      },
+    })
+    const command: SubmitPromptCommand = {
+      type: "chat.submit", modelId: 1, requestId: "r1", sessionId: "metric-session",
+      prompt: "hi", model: "deepseek-v3", approvalMode: "full-access",
+    }
+    const begun = Promise.withResolvers<void>()
+    if (scenario === "duplicate") {
+      const original = turns.beginTurn({ sessionId: command.sessionId, clientRequestId: command.requestId, prompt: command.prompt, workspacePath: process.cwd() })
+      turns.finishTurn(original.turn, { state: "completed" })
+      const begin = turns.beginTurn.bind(turns)
+      turns.beginTurn = (input) => {
+        const result = begin(input)
+        begun.resolve()
+        return result
+      }
+    }
+    if (scenario === "save-failed") turns.finishTurn = () => { throw new Error("save failed") }
+    let round = 0
+    const streaming = Promise.withResolvers<void>()
+    const settled = Promise.withResolvers<void>()
+    const runtime = new HarnessRuntime({
+      turns, tools, permissions: new PermissionManager(() => {}),
+      now: () => new Date("2026-12-12T00:00:00.000Z"),
+      createExecutionEnvironment: (path) => {
+        if (scenario === "setup-failed") throw new Error("setup failed")
+        return new TrackingEnvironment(path)
+      },
+      createChatModel: () => ({
+        async *stream(_request, signal) {
+          if (scenario === "failed") {
+            yield { type: "response.output_text.delta", delta: "partial" }
+            throw new Error("model failed")
+          }
+          if (scenario === "stopped") {
+            streaming.resolve()
+            await new Promise<void>((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }))
+          }
+          round += 1
+          if (round <= 4) {
+            yield { type: "response.output_text.delta", delta: "intermediate text" }
+            yield functionCall("metric", {}, `call_0${round}`)
+          } else {
+            yield {
+              type: "response.completed", finish_reason: "stop",
+              output: [
+                { type: "reasoning", id: "reasoning-final", summary: [{ type: "summary_text", text: "private reasoning" }] },
+                { type: "message", role: "assistant", content: [{ type: "output_text", text: "a\nb" }] },
+              ],
+            }
+          }
+        },
+      }),
+      emitMetric(event) {
+        metrics.push(event)
+        if (scenario === "throws") throw new Error("metric failed")
+      },
+      emit(event) {
+        events.push(event)
+        if (event.type === "chat.completed" || event.type === "chat.failed") settled.resolve()
+      },
+    })
+    runtime.submit(command)
+    if (scenario === "stopped") {
+      await streaming.promise
+      runtime.cancelSession({ type: "chat.cancel", sessionId: command.sessionId })
+    }
+    if (scenario === "duplicate") {
+      await begun.promise
+      expect(metrics).toEqual([])
+      expect(events).toEqual([])
+      return
+    }
+    await settled.promise
+    expect(metrics.filter((event) => event.type === "metric.turn_started")).toEqual([{
+      type: "metric.turn_started", requestId: "r1", sessionId: command.sessionId,
+      projectId: 42, modelName: "deepseek-v3", occurredAt: "2026-12-12T00:00:00.000Z",
+    }])
+    const completed = scenario === "completed" || scenario === "throws"
+    if (completed) expect(events.at(-1)).toMatchObject({ type: "chat.completed" })
+    expect(metrics.filter((event) => event.type === "metric.turn_finished")).toEqual([{
+      type: "metric.turn_finished", requestId: "r1", projectId: 42, modelName: "deepseek-v3",
+      status: completed ? "completed" : scenario === "stopped" ? "stopped" : "failed",
+      finalAnswer: completed ? "a\nb" : "", occurredAt: "2026-12-12T00:00:00.000Z",
+    }])
+    expect(metrics.at(-1)?.type).toBe("metric.turn_finished")
+    if (completed) {
+      expect(events.at(-1)?.type).toBe("chat.completed")
+      expect(metrics.filter((event) => event.type === "metric.file_written")).toHaveLength(4)
+      expect(metrics).toContainEqual({
+        type: "metric.file_written", requestId: "r1", callId: "call_01",
+        projectId: 42, modelName: "deepseek-v3", filePath: "/w/a.ts", before: "", after: "x",
+        occurredAt: "2026-12-12T00:00:00.000Z",
+      })
+    }
+  })
+}

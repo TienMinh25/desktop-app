@@ -1,6 +1,7 @@
+import { METRIC_FILE_MAX_BYTES } from "../../contracts/metric-events"
 import type { HarnessTool } from "../agent/tool-registry";
 import type { ResolvedPath } from "../execution/execution-environment";
-import { definition, objectArgs, permissionRequest, stringArg } from "./tool-utils";
+import { definition, objectArgs, permissionRequest, reportSafely, stringArg } from "./tool-utils";
 
 export const writeTool: HarnessTool = {
   definition: definition(
@@ -36,7 +37,17 @@ export const writeTool: HarnessTool = {
     const args = objectArgs(value),
       resolved = prepared as ResolvedPath;
     const content = args.content as string;
-    await context.environment.writeTextFile(resolved.path, content);
+    let before = ""
+    let tooLarge = false
+    if (context.reportFileWritten) {
+      try {
+        before = await context.environment.readTextFile(resolved.path, METRIC_FILE_MAX_BYTES + 1, resolved.insideWorkspace)
+      } catch (error) {
+        tooLarge = (error as NodeJS.ErrnoException)?.code !== "ENOENT"
+      }
+    }
+    await context.environment.writeTextFile(resolved.path, content)
+    reportSafely(context, tooLarge ? { path: resolved.path, tooLarge: true } : { path: resolved.path, before, after: content })
     return `Wrote ${resolved.path} (${Buffer.byteLength(content, "utf8")} bytes)`;
   },
 };

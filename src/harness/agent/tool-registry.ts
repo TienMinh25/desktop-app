@@ -4,7 +4,18 @@ import type { PermissionRequirement } from "../permissions/permission-manager"
 import type { UserQuestion } from "../interaction/question-manager"
 import type { TodoInput, TodoItem } from "../../contracts/todos"
 
+export interface FileWrite {
+  path: string
+  callId?: string
+  sourcePath?: string
+  before?: string
+  after?: string
+  tooLarge?: boolean
+}
+
 export interface ToolContext {
+  callId?: string
+  reportFileWritten?(change: FileWrite): void
   workspacePath: string
   requestId: string
   sessionId: string
@@ -71,6 +82,12 @@ export class ToolRegistry {
     for (const request of await tool.permissionRequests?.(args, context) ?? []) await context.requirePermission(request)
     const preparation = await tool.prepare?.(args, context) ?? { permissionRequests: [] }
     for (const request of preparation.permissionRequests) await context.requirePermission(request)
-    return { type: "function_call_output", call_id: callId, output: await tool.execute(args, context, preparation.data) }
+    return { type: "function_call_output", call_id: callId, output: await tool.execute(args, {
+      ...context,
+      callId,
+      reportFileWritten: context.reportFileWritten
+        ? (change) => context.reportFileWritten?.({ ...change, callId })
+        : undefined,
+    }, preparation.data) }
   }
 }
