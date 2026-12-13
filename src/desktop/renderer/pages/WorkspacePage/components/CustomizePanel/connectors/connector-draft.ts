@@ -22,7 +22,7 @@ const PACKAGE_RUNNERS: Record<string, { command: string; flags: string[] }> = {
 
 // Prefills the form from a registry card, the user reviews it before anything is saved
 export function draftFromRegistry(item: McpConnectorItem): ConnectorDraft {
-  const draft = { ...EMPTY_DRAFT, displayName: item.title.slice(0, 80), registryName: item.serverName }
+  const draft = { ...EMPTY_DRAFT, displayName: item.title.slice(0, 80).trim(), registryName: item.serverName }
   const pkg = /^([a-z]+):\/\/(.+)$/.exec(item.connectorUrl)
   const runner = pkg && Object.hasOwn(PACKAGE_RUNNERS, pkg[1]!) ? PACKAGE_RUNNERS[pkg[1]!] : undefined
   // An identifier starting with "-" would be read by the runner as an option
