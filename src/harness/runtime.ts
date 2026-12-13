@@ -5,7 +5,7 @@ import { HARNESS_EVENT_TYPES, type HarnessEvent } from "../contracts/events"
 import type { StoredMessagePart } from "../contracts/message-parts"
 import type { ChatModel, ResponseInputContent, ResponseInputItem } from "../domain/chat/types"
 import { AgentLoop } from "./agent/agent-loop"
-import { ToolRegistry, type ToolContext } from "./agent/tool-registry"
+import { ToolRegistry, type HarnessTool, type ToolContext } from "./agent/tool-registry"
 import { assembleRequest, loadTurnSnapshot } from "./context/context-assembler"
 import { toStoredMedia, type MediaBlob } from "./context/media"
 import type { ExecutionEnvironment } from "./execution/execution-environment"
@@ -20,7 +20,7 @@ export interface HarnessRuntimeOptions {
   permissions: PermissionManager
   createChatModel(config: { modelId: number; reasoningEffort?: string }): ChatModel
   createExecutionEnvironment(workspacePath: string): ExecutionEnvironment
-  ensureMcpToolsRegistered?(workspacePath: string): Promise<void>
+  loadMcpTools?(workspacePath: string): Promise<{ tools: HarnessTool[]; warnings: string[] }>
   askUser?(question: UserQuestion): Promise<string>
   cancelQuestionsForSession?(sessionId: string): void
   emit(event: HarnessEvent): void
@@ -41,13 +41,10 @@ interface SessionPromptQueue {
 /** Headless harness orchestration. This module knows nothing about Electron or renderer IPC. */
 export class HarnessRuntime {
   private readonly sessionQueues = new Map<string, SessionPromptQueue>()
-  private readonly agentLoop: AgentLoop
   private readonly sessionAbortControllers = new Map<string, AbortController>()
   private readonly todoStates = new TodoStateStore()
 
-  constructor(private readonly options: HarnessRuntimeOptions) {
-    this.agentLoop = new AgentLoop(options.tools)
-  }
+  constructor(private readonly options: HarnessRuntimeOptions) {}
 
   submit(command: SubmitPromptCommand): void {
     const queue = this.getOrCreateQueue(command.sessionId)
@@ -168,7 +165,18 @@ export class HarnessRuntime {
 
       environment = this.options.createExecutionEnvironment(workspacePath)
       const activeEnvironment = environment
-      await this.options.ensureMcpToolsRegistered?.(workspacePath)
+      const mcpResult = await this.options.loadMcpTools?.(workspacePath)
+      for (const message of mcpResult?.warnings ?? []) {
+        emit({
+          type: HARNESS_EVENT_TYPES.MCP_WARNING,
+          requestId: command.requestId,
+          sessionId: command.sessionId,
+          message,
+        })
+      }
+      const turnTools = mcpResult && mcpResult.tools.length > 0
+        ? this.options.tools.extend(mcpResult.tools)
+        : this.options.tools
 
       const toolContext: ToolContext = {
         workspacePath,
@@ -193,7 +201,7 @@ export class HarnessRuntime {
         prompt: command.prompt,
         promptImages: command.images,
         history: begun.history,
-        tools: this.options.tools.definitions(toolContext),
+        tools: turnTools.definitions(toolContext),
         workspacePath,
         environment: activeEnvironment,
         loadBlob: (sha256) => this.options.turns.loadBlob(sha256),
@@ -245,7 +253,7 @@ export class HarnessRuntime {
       }
 
       model = this.options.createChatModel({ modelId: command.modelId, reasoningEffort: command.reasoningEffort })
-      const result = await this.agentLoop.run(model, {
+      const result = await new AgentLoop(turnTools).run(model, {
         buildRequest: (steps, options) => assembleRequest(snapshot, steps, options),
         persistBatch,
         context: toolContext,

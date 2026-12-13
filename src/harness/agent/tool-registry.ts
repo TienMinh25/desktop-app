@@ -50,6 +50,13 @@ export class ToolRegistry {
     this.tools.set(name, tool)
   }
 
+  extend(tools: readonly HarnessTool[]): ToolRegistry {
+    const copy = new ToolRegistry()
+    for (const tool of this.tools.values()) copy.register(tool)
+    for (const tool of tools) copy.register(tool)
+    return copy
+  }
+
   definitions(context?: ToolContext): ChatToolDefinition[] {
     return [...this.tools.values()]
       .filter((tool) => !context || !tool.isAvailable || tool.isAvailable(context))

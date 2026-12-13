@@ -45,8 +45,9 @@ it("runs a prompt from the user's home directory when no workspace was selected"
       createdRoots.push(path);
       return new LocalExecutionEnvironment(path);
     },
-    async ensureMcpToolsRegistered(path) {
+    async loadMcpTools(path) {
       hookRoots.push(path);
+      return { tools: [], warnings: [] };
     },
     emit(event) {
       events.push(event);

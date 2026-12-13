@@ -49,7 +49,6 @@ for (const tool of [readTool, writeTool, editTool, globTool, grepTool, shellTool
 const permissions = new PermissionManager((event) => parentPort.postMessage(event))
 const questions = new QuestionManager((event) => parentPort.postMessage(event))
 const mcpHost = new McpToolHost(process.env.MCP_SERVERS)
-let mcpRegistered = false
 
 const runtime = new HarnessRuntime({
   turns,
@@ -62,12 +61,7 @@ const runtime = new HarnessRuntime({
     return new ChatClient(config, new BackendHttpClient(envConfig.BACKEND_HOST, authTokenProvider))
   },
   createExecutionEnvironment(workspacePath) { return new LocalExecutionEnvironment(workspacePath) },
-  // Lazily connects configured MCP servers and registers their tools before the model sees tool definitions.
-  async ensureMcpToolsRegistered(workspacePath) {
-    if (mcpRegistered) return
-    for (const tool of await mcpHost.tools(workspacePath)) tools.register(tool)
-    mcpRegistered = true
-  },
+  loadMcpTools(workspacePath) { return mcpHost.tools(workspacePath) },
   emit(event: HarnessEvent) { parentPort.postMessage(event) },
 })
 
@@ -96,6 +90,9 @@ parentPort.on("message", (messageEvent) => {
     case HARNESS_COMMAND_TYPES.LSP_CONFIGURE:
       lspManager.setConfiguration(command.servers)
       return
+    case HARNESS_COMMAND_TYPES.MCP_CONFIGURE:
+      mcpHost.configure(command.servers)
+      return
     default:
       return assertNever(command)
   }
@@ -108,12 +105,13 @@ function assertNever(value: never): never {
 }
 
 let closed = false
+let closingMcp: Promise<void> | null = null
 function cleanup() {
   if (closed) return
   closed = true
   try {
     questions.close()
-    mcpHost.close()
+    closingMcp = mcpHost.close()
     lspManager.close()
     authTokenProvider.close()
   } finally {
@@ -122,6 +120,21 @@ function cleanup() {
   }
 }
 
+async function shutdown() {
+  cleanup()
+  if (closingMcp) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      closingMcp.catch(() => {}),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 4_000)
+      }),
+    ])
+    if (timer) clearTimeout(timer)
+  }
+  process.exit(0)
+}
+
 process.once("exit", cleanup)
-process.once("SIGTERM", () => { cleanup(); process.exit(0) })
-process.once("SIGINT", () => { cleanup(); process.exit(0) })
+process.once("SIGTERM", () => { void shutdown() })
+process.once("SIGINT", () => { void shutdown() })

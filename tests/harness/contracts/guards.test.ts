@@ -12,6 +12,7 @@ it("exposes the command discriminants from the shared contract", () => {
     PERMISSION_RESPOND: "permission.respond",
     QUESTION_RESPOND: "question.respond",
     LSP_CONFIGURE: "lsp.configure",
+    MCP_CONFIGURE: "mcp.configure",
   })
 })
 

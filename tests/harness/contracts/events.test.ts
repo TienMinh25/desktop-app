@@ -12,6 +12,7 @@ it("exposes the event discriminants from the shared contract", () => {
     CHAT_QUEUED: "chat.queued",
     CHAT_STARTED: "chat.started",
     CONTEXT_WARNING: "context.warning",
+    MCP_WARNING: "mcp.warning",
     PERMISSION_REQUIRED: "permission.required",
     QUESTION_REQUIRED: "question.required",
     TODO_UPDATED: "todo.updated",
