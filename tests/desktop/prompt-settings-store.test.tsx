@@ -107,3 +107,16 @@ test("catalog load failure blocks prompt sending and shows the error, a later lo
     },
   )
 })
+
+test("project drafts are keyed by the numeric project id", () => {
+  const { actions } = usePromptSettingsStore.getState()
+  actions.reset()
+  actions.openProjectDraft(42)
+  expect(usePromptSettingsStore.getState().drafts[42]).toBeDefined()
+  actions.promoteDraftToSession(42, "sess-new")
+  expect(usePromptSettingsStore.getState().drafts[42]).toBeUndefined()
+  actions.openProjectDraft(7)
+  actions.clearProjectDraft(7)
+  expect(usePromptSettingsStore.getState().drafts[7]).toBeUndefined()
+  actions.reset()
+})
