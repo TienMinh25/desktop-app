@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 
 import type { McpConnection, McpConnectionInput } from "../../../../../../contracts/mcp-connections"
 import type { McpConnectorItem } from "../../../../../../contracts/mcp-registry"
 import { ChevronDownIcon, PlusIcon, SearchIcon } from "../../../../assets/icons"
+import { ConfirmModal } from "../../../../components/ui/ConfirmModal/ConfirmModal"
 import { DESKTOP_MESSAGES, MCP_SEARCH_CONFIG } from "../../../../constants"
 import { useClickOutside } from "../../../../hooks/useClickOutside"
 import { toast, useCustomizeStore } from "../../../../stores"
@@ -37,6 +38,7 @@ export function CustomizePanel() {
 
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false)
   const [connectorDraft, setConnectorDraft] = useState<ConnectorDraft | null>(null)
+  const [pendingRemoval, setPendingRemoval] = useState<McpConnection | null>(null)
 
   const addMenuRef = useRef<HTMLDivElement>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -248,8 +250,7 @@ export function CustomizePanel() {
   }
 
   const handleRemoveConnection = (connection: McpConnection) => {
-    if (!window.confirm(`Remove ${connection.displayName} and its saved secrets?`)) return
-    void changeConnection(() => window.desktop.removeMcpConnection(connection.id), DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_REMOVED(connection.displayName))
+    setPendingRemoval(connection)
   }
 
   const relatedConnectors = useMemo(() => {
@@ -389,6 +390,21 @@ export function CustomizePanel() {
           draft={connectorDraft}
           onClose={() => setConnectorDraft(null)}
           onSave={handleSaveConnection}
+        />
+      )}
+
+      {pendingRemoval && (
+        <ConfirmModal
+          title="Remove connector"
+          message={`Remove ${pendingRemoval.displayName} and its saved secrets?`}
+          confirmLabel="Remove"
+          variant="danger"
+          onCancel={() => setPendingRemoval(null)}
+          onConfirm={() => {
+            const { id, displayName } = pendingRemoval
+            setPendingRemoval(null)
+            void changeConnection(() => window.desktop.removeMcpConnection(id), DESKTOP_MESSAGES.CUSTOMIZE.CONNECTOR_REMOVED(displayName))
+          }}
         />
       )}
     </div>

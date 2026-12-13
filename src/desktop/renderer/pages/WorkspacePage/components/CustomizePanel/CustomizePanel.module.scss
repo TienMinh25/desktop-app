@@ -981,12 +981,16 @@
   font-size: 12.5px;
 }
 
-
 .connectorDialog {
+  // The global reset drops the margin that centres a native dialog
+  margin: auto;
   padding: 0;
   border: 0;
   background: transparent;
   max-width: calc(100vw - 40px);
+  // The card scrolls on its own, the dialog must not clip its shadow
+  max-height: none;
+  overflow: visible;
 
   &::backdrop {
     background: rgba(0, 0, 0, 0.65);
@@ -1005,6 +1009,13 @@
 
 .addSecretBtn {
   align-self: flex-start;
+}
+
+.clearSecrets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
 }
 
 // A long command must wrap inside its column, not push the switch to a new line

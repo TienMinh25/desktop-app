@@ -28,6 +28,8 @@ export function AddCustomConnectorModal({ draft, onClose, onSave }: AddCustomCon
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
+    // showModal() picks the close button, start on the name field instead
+    element?.querySelector("input")?.focus()
     return () => element?.close()
   }, [])
 
@@ -108,7 +110,7 @@ export function AddCustomConnectorModal({ draft, onClose, onSave }: AddCustomCon
           </p>
 
           <div className={styles.formGroup}>
-            <input className={styles.modalInput} placeholder="Name" aria-label="Name" value={displayName} maxLength={80} onChange={(e) => setDisplayName(e.target.value)} autoFocus />
+            <input className={styles.modalInput} placeholder="Name" aria-label="Name" value={displayName} maxLength={80} onChange={(e) => setDisplayName(e.target.value)} />
             <p className={styles.fieldHint}>Shown in the connectors list.</p>
           </div>
 
@@ -151,7 +153,7 @@ export function AddCustomConnectorModal({ draft, onClose, onSave }: AddCustomCon
               Add {secretLabel.toLowerCase()}
             </button>
             {draft.savedSecretNames.length > 0 && (
-              <label>
+              <label className={styles.clearSecrets}>
                 <input type="checkbox" checked={clearSaved} disabled={isSaving} onChange={(event) => setClearSaved(event.target.checked)} />
                 Remove saved secrets
               </label>
