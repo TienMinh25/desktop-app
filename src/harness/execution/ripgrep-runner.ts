@@ -4,6 +4,8 @@ import { rgPath } from "@vscode/ripgrep";
 import { join } from "node:path";
 import type { FileListResult, TextSearchResult, WorkspaceFile } from "./execution-environment";
 
+const RESOLVED_RG_PATH = rgPath.replace(/app\.asar([\\/])/i, "app.asar.unpacked$1");
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const LIST_OUTPUT_BYTES = 4_000_000;
 const SEARCH_OUTPUT_BYTES = 20_000_000;
@@ -114,13 +116,13 @@ async function runRipgrep<T>(options: RunOptions<T>): Promise<RunResult<T>> {
   return await new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(rgPath, options.args, {
+      child = spawn(RESOLVED_RG_PATH, options.args, {
         cwd: options.cwd,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
-      reject(new Error(`Could not start ripgrep at ${rgPath}: ${errorMessage(error)}`));
+      reject(new Error(`Could not start ripgrep at ${RESOLVED_RG_PATH}: ${errorMessage(error)}`));
       return;
     }
 
@@ -182,7 +184,7 @@ async function runRipgrep<T>(options: RunOptions<T>): Promise<RunResult<T>> {
 
     child.once("error", (error: Error) => {
       clearTimeout(timeout);
-      reject(new Error(`Could not run ripgrep at ${rgPath}: ${error.message}`));
+      reject(new Error(`Could not run ripgrep at ${RESOLVED_RG_PATH}: ${error.message}`));
     });
 
     child.once("close", (exitCode: number | null) => {

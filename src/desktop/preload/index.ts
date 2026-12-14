@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld("desktop", {
     invokeChannel(IPC_CHANNELS.LSP_OPEN_GUIDE, serverId),
   checkForUpdates: (): Promise<AppUpdaterState> =>
     invokeChannel(IPC_CHANNELS.UPDATER_CHECK),
+  checkForUpdatesSilently: (): Promise<AppUpdaterState | null> =>
+    invokeChannel(IPC_CHANNELS.UPDATER_CHECK_SILENT),
   startUpdateDownload: (): Promise<{ started: boolean }> =>
     invokeChannel(IPC_CHANNELS.UPDATER_START),
   installDownloadedUpdate: (): void =>

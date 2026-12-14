@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type RefObject, type WheelEvent } from "react"
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  type WheelEvent,
+} from "react"
 import { createPortal } from "react-dom"
 import { CheckIcon, ChevronDownIcon, CloseIcon, DownloadIcon } from "../../../assets/icons"
 import { useClickOutside } from "../../../hooks/useClickOutside"
@@ -19,19 +26,16 @@ interface ImageLightboxProps {
 
 type ZoomLevel = "fit" | number
 
-const ZOOM_PRESETS: ReadonlyArray<{ label: string; value: ZoomLevel }> = [
-  { label: "Fit", value: "fit" },
+const ZOOM_PERCENT_PRESETS: ReadonlyArray<{ label: string; value: number }> = [
+  { label: "25%", value: 0.25 },
   { label: "50%", value: 0.5 },
-  { label: "75%", value: 0.75 },
   { label: "100%", value: 1 },
-  { label: "125%", value: 1.25 },
   { label: "150%", value: 1.5 },
   { label: "200%", value: 2 },
-  { label: "300%", value: 3 },
 ]
 
-const MIN_ZOOM = 0.25
-const MAX_ZOOM = 4
+const MIN_ZOOM = 0.1
+const MAX_ZOOM = 12
 
 function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100))
@@ -54,6 +58,17 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
   const [isZoomMenuOpen, setIsZoomMenuOpen] = useState(false)
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null)
   const [fitPercent, setFitPercent] = useState<number | null>(null)
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [isDragging, setIsDragging] = useState(false)
+  const dragStateRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+    moved: boolean
+  } | null>(null)
+  const suppressStageClickRef = useRef(false)
 
   useClickOutside(zoomMenuRef, () => setIsZoomMenuOpen(false))
 
@@ -63,6 +78,7 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
 
   useEffect(() => {
     setZoom("fit")
+    setPan({ x: 0, y: 0 })
     setIsZoomMenuOpen(false)
     setNaturalSize(null)
     setFitPercent(null)
@@ -89,13 +105,20 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
       if (!(event.ctrlKey || event.metaKey)) return
       if (event.key === "+" || event.key === "=") {
         event.preventDefault()
-        setZoom((prev) => clampZoom((prev === "fit" ? (fitPercent ? fitPercent / 100 : 1) : prev) + 0.25))
+        setZoom((prev) => {
+          const base = prev === "fit" ? (fitPercent ? fitPercent / 100 : 1) : prev
+          return clampZoom(base * 1.25)
+        })
       } else if (event.key === "-" || event.key === "_") {
         event.preventDefault()
-        setZoom((prev) => clampZoom((prev === "fit" ? (fitPercent ? fitPercent / 100 : 1) : prev) - 0.25))
+        setZoom((prev) => {
+          const base = prev === "fit" ? (fitPercent ? fitPercent / 100 : 1) : prev
+          return clampZoom(base / 1.25)
+        })
       } else if (event.key === "0") {
         event.preventDefault()
         setZoom("fit")
+        setPan({ x: 0, y: 0 })
       }
     }
 
@@ -110,6 +133,29 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
       }
     }
   }, [fallbackFocusRef, fitPercent, image, isZoomMenuOpen])
+
+  const clampPanToBounds = (nextX: number, nextY: number): { x: number; y: number } => {
+    const stage = stageRef.current
+    const img = imgRef.current
+    if (!stage || !img) return { x: nextX, y: nextY }
+    const maxPanX = Math.max(0, (img.offsetWidth - stage.clientWidth) / 2 + 24)
+    const maxPanY = Math.max(0, (img.offsetHeight - stage.clientHeight) / 2 + 24)
+    return {
+      x: Math.min(maxPanX, Math.max(-maxPanX, nextX)),
+      y: Math.min(maxPanY, Math.max(-maxPanY, nextY)),
+    }
+  }
+
+  useEffect(() => {
+    if (zoom === "fit") {
+      setPan({ x: 0, y: 0 })
+      return
+    }
+    const frameId = requestAnimationFrame(() => {
+      setPan((prev) => clampPanToBounds(prev.x, prev.y))
+    })
+    return () => cancelAnimationFrame(frameId)
+  }, [zoom])
 
   if (!image) return null
 
@@ -130,8 +176,56 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
   const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
     if (!(event.ctrlKey || event.metaKey)) return
     event.preventDefault()
-    const delta = event.deltaY < 0 ? 0.15 : -0.15
-    setZoom((prev) => clampZoom((prev === "fit" ? (fitPercent ? fitPercent / 100 : 1) : prev) + delta))
+    const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15
+    setZoom((prev) => {
+      const base = prev === "fit" ? (fitPercent ? fitPercent / 100 : 1) : prev
+      return clampZoom(base * factor)
+    })
+  }
+
+  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || zoom === "fit") return
+    const stage = stageRef.current
+    const img = imgRef.current
+    if (!stage || !img) return
+    if (img.offsetWidth <= stage.clientWidth && img.offsetHeight <= stage.clientHeight) return
+
+    dragStateRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: pan.x,
+      originY: pan.y,
+      moved: false,
+    }
+    stage.setPointerCapture(event.pointerId)
+    setIsDragging(true)
+  }
+
+  const handleStagePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.moved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+      drag.moved = true
+    }
+    setPan(clampPanToBounds(drag.originX + dx, drag.originY + dy))
+  }
+
+  const handleStagePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current
+    const stage = stageRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (drag.moved) {
+      suppressStageClickRef.current = true
+    }
+    if (stage?.hasPointerCapture(event.pointerId)) {
+      stage.releasePointerCapture(event.pointerId)
+    }
+    dragStateRef.current = null
+    setIsDragging(false)
   }
 
   const triggerBlobDownload = (blob: Blob, filename: string) => {
@@ -191,8 +285,12 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
       ? undefined
       : {
           width: naturalSize ? `${Math.round(naturalSize.width * zoom)}px` : `${Math.round(zoom * 100)}%`,
+          height: "auto",
+          flexShrink: 0,
           maxWidth: "none",
           maxHeight: "none",
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+          transition: isDragging ? "none" : "width 0.12s ease, transform 0.08s ease-out",
         }
 
   return createPortal(
@@ -228,7 +326,7 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
           </Tooltip>
           {isZoomMenuOpen && (
             <div className={styles.zoomMenu} role="menu" aria-label="Zoom size">
-              {ZOOM_PRESETS.map((preset) => {
+              {ZOOM_PERCENT_PRESETS.map((preset) => {
                 const isActive = zoom === preset.value
                 return (
                   <button
@@ -247,6 +345,21 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
                   </button>
                 )
               })}
+              <div className={styles.zoomMenuDivider} />
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={zoom === "fit"}
+                className={`${styles.zoomMenuItem} ${zoom === "fit" ? styles.zoomMenuItemActive : ""}`}
+                onClick={() => {
+                  setZoom("fit")
+                  setPan({ x: 0, y: 0 })
+                  setIsZoomMenuOpen(false)
+                }}
+              >
+                <span>Zoom to fit</span>
+                {zoom === "fit" && <CheckIcon size={12} />}
+              </button>
             </div>
           )}
         </div>
@@ -277,14 +390,25 @@ export function ImageLightbox({ image, onClose, fallbackFocusRef }: ImageLightbo
 
       <div
         ref={stageRef}
-        className={`${styles.imageStage} ${zoom !== "fit" ? styles.imageStageZoomed : ""}`}
+        className={`${styles.imageStage} ${zoom !== "fit" ? styles.imageStageZoomed : ""} ${
+          isDragging ? styles.imageStageDragging : ""
+        }`}
         onWheel={handleWheel}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={handleStagePointerUp}
+        onPointerCancel={handleStagePointerUp}
         onClick={(event) => {
+          if (suppressStageClickRef.current) {
+            suppressStageClickRef.current = false
+            return
+          }
           if (event.target === event.currentTarget) onClose()
         }}
       >
         <img
           ref={imgRef}
+          draggable={false}
           className={styles.image}
           style={zoomedImageStyle}
           src={image.src}

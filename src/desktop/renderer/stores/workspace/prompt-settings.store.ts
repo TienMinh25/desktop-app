@@ -37,14 +37,22 @@ export interface FolderItem {
   path: string
 }
 
+export interface PastedTextChip {
+  id: string
+  title: string
+  content: string
+}
+
 export type PromptSegment =
   | { type: "text"; text: string }
   | { type: "file"; path: string; name: string }
+  | { type: "table"; markdown: string }
 
 export interface ProjectDraft {
   promptText: string
   images: PromptImageAttachment[]
   segments?: PromptSegment[]
+  pastedTextChips?: PastedTextChip[]
   model: string
   effort: ReasoningEffort
   approvalMode: ApprovalMode
@@ -55,6 +63,7 @@ export interface SessionSettings {
   promptText: string
   images: PromptImageAttachment[]
   segments?: PromptSegment[]
+  pastedTextChips?: PastedTextChip[]
   model: string
   effort: ReasoningEffort
   approvalMode: ApprovalMode
@@ -70,6 +79,7 @@ function createDefaultDraft(models: readonly ModelCatalogEntry[]): ProjectDraft 
     promptText: "",
     images: [],
     segments: [],
+    pastedTextChips: [],
     model: getDefaultModelName(models),
     effort: DEFAULT_EFFORT,
     approvalMode: "manual",
@@ -96,7 +106,7 @@ interface PromptSettingsState {
   selectedModel: string
   selectedEffort: ReasoningEffort
   approvalMode: ApprovalMode
-  skipFullAccessWarning: boolean
+  skipFullAccessWarningSessions: Record<string, boolean>
   selectedFolder: FolderItem | null
   recentFolders: FolderItem[]
   drafts: Record<string, ProjectDraft>
@@ -107,7 +117,7 @@ interface PromptSettingsState {
     setSelectedModel: (model: string) => void
     setSelectedEffort: (effort: ReasoningEffort) => void
     setApprovalMode: (mode: ApprovalMode) => void
-    setSkipFullAccessWarning: (skip: boolean) => void
+    setSkipFullAccessWarning: (sessionKey: string, skip: boolean) => void
     selectFolder: (folder: FolderItem) => void
     clearSelectedFolder: () => void
     openProjectDraft: (projectId: string) => void
@@ -123,7 +133,7 @@ interface PromptSettingsState {
 
 type PersistedPromptSettings = Pick<
   PromptSettingsState,
-  "selectedModel" | "selectedEffort" | "approvalMode" | "skipFullAccessWarning" | "selectedFolder" | "recentFolders"
+  "selectedModel" | "selectedEffort" | "approvalMode" | "skipFullAccessWarningSessions" | "selectedFolder" | "recentFolders"
 >
 
 export const usePromptSettingsStore = createPersistedAppStore<
@@ -139,7 +149,7 @@ export const usePromptSettingsStore = createPersistedAppStore<
     selectedModel: "",
     selectedEffort: DEFAULT_EFFORT,
     approvalMode: "manual",
-    skipFullAccessWarning: false,
+    skipFullAccessWarningSessions: {},
     selectedFolder: null,
     recentFolders: [],
     drafts: {},
@@ -190,8 +200,17 @@ export const usePromptSettingsStore = createPersistedAppStore<
         set({ selectedEffort }, false, PROMPT_SETTINGS_ACTIONS.SET_EFFORT),
       setApprovalMode: (approvalMode) =>
         set({ approvalMode }, false, PROMPT_SETTINGS_ACTIONS.SET_APPROVAL_MODE),
-      setSkipFullAccessWarning: (skipFullAccessWarning) =>
-        set({ skipFullAccessWarning }, false, PROMPT_SETTINGS_ACTIONS.SET_SKIP_FULL_ACCESS_WARNING),
+      setSkipFullAccessWarning: (sessionKey, skip) =>
+        set(
+          (state) => ({
+            skipFullAccessWarningSessions: {
+              ...state.skipFullAccessWarningSessions,
+              [sessionKey]: skip,
+            },
+          }),
+          false,
+          PROMPT_SETTINGS_ACTIONS.SET_SKIP_FULL_ACCESS_WARNING,
+        ),
 
       selectFolder: (folder) =>
         set(
@@ -244,10 +263,15 @@ export const usePromptSettingsStore = createPersistedAppStore<
       clearProjectDraft: (projectId) =>
         set(
           (state) => {
-            if (!state.drafts[projectId]) return state
+            const draftWarnKey = `draft:${projectId}`
+            const hasDraft = Boolean(state.drafts[projectId])
+            const hasWarning = Boolean(state.skipFullAccessWarningSessions[draftWarnKey])
+            if (!hasDraft && !hasWarning) return state
             const next = { ...state.drafts }
             delete next[projectId]
-            return { drafts: next }
+            const nextWarnings = { ...state.skipFullAccessWarningSessions }
+            delete nextWarnings[draftWarnKey]
+            return { drafts: next, skipFullAccessWarningSessions: nextWarnings }
           },
           false,
           PROMPT_SETTINGS_ACTIONS.CLEAR_DRAFT,
@@ -259,10 +283,17 @@ export const usePromptSettingsStore = createPersistedAppStore<
             const draft = state.drafts[projectId]
             const nextDrafts = { ...state.drafts }
             delete nextDrafts[projectId]
+            const draftWarnKey = `draft:${projectId}`
+            const nextWarnings = { ...state.skipFullAccessWarningSessions }
+            if (nextWarnings[draftWarnKey]) {
+              nextWarnings[sessionId] = true
+              delete nextWarnings[draftWarnKey]
+            }
             const saved: SessionSettings = {
               promptText: "",
               images: [],
               segments: [],
+              pastedTextChips: [],
               model: draft?.model || state.selectedModel || getDefaultModelName(state.models),
               effort: draft?.effort ?? state.selectedEffort,
               approvalMode: draft?.approvalMode ?? state.approvalMode,
@@ -270,6 +301,7 @@ export const usePromptSettingsStore = createPersistedAppStore<
             }
             return {
               drafts: nextDrafts,
+              skipFullAccessWarningSessions: nextWarnings,
               sessionSettings: { ...state.sessionSettings, [sessionId]: saved },
             }
           },
@@ -326,10 +358,14 @@ export const usePromptSettingsStore = createPersistedAppStore<
       clearSessionSettings: (sessionId) =>
         set(
           (state) => {
-            if (!state.sessionSettings[sessionId]) return state
+            const hasSession = Boolean(state.sessionSettings[sessionId])
+            const hasWarning = Boolean(state.skipFullAccessWarningSessions[sessionId])
+            if (!hasSession && !hasWarning) return state
             const next = { ...state.sessionSettings }
             delete next[sessionId]
-            return { sessionSettings: next }
+            const nextWarnings = { ...state.skipFullAccessWarningSessions }
+            delete nextWarnings[sessionId]
+            return { sessionSettings: next, skipFullAccessWarningSessions: nextWarnings }
           },
           false,
           PROMPT_SETTINGS_ACTIONS.CLEAR_SESSION,
@@ -341,7 +377,7 @@ export const usePromptSettingsStore = createPersistedAppStore<
             selectedModel: getDefaultModelName(state.models),
             selectedEffort: DEFAULT_EFFORT,
             approvalMode: "manual",
-            skipFullAccessWarning: false,
+            skipFullAccessWarningSessions: {},
             selectedFolder: null,
             recentFolders: [],
             drafts: {},
@@ -358,7 +394,7 @@ export const usePromptSettingsStore = createPersistedAppStore<
       selectedModel: state.selectedModel,
       selectedEffort: state.selectedEffort,
       approvalMode: state.approvalMode,
-      skipFullAccessWarning: state.skipFullAccessWarning,
+      skipFullAccessWarningSessions: state.skipFullAccessWarningSessions,
       selectedFolder: state.selectedFolder,
       recentFolders: state.recentFolders,
     }),

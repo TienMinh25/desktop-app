@@ -64,6 +64,10 @@ export function serializeEditor(root: HTMLElement, partialSelection = false): Pr
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return
     const el = node as HTMLElement
+    if (el.dataset.markdownTable) {
+      segments.push({ type: "table", markdown: el.dataset.markdownTable })
+      return
+    }
     if (el.dataset.filePath) {
       const fullName = el.dataset.fileName || toFileName(el.dataset.filePath)
       if (partialSelection && (el.textContent ?? "") !== fullName) {
@@ -99,14 +103,19 @@ export function serializeEditor(root: HTMLElement, partialSelection = false): Pr
 
 export function segmentsToPlainText(segments: readonly PromptSegment[]): string {
   return segments
-    .filter((s): s is Extract<PromptSegment, { type: "text" }> => s.type === "text")
-    .map((s) => s.text)
+    .map((s) => (s.type === "text" ? s.text : s.type === "table" ? `\n${s.markdown}\n` : ""))
     .join("")
 }
 
 export function segmentsToClipboardText(segments: readonly PromptSegment[]): string {
   return segments
-    .map((seg) => (seg.type === "file" ? `@[${seg.path}]` : seg.text))
+    .map((seg) =>
+      seg.type === "file"
+        ? `@[${seg.path}]`
+        : seg.type === "table"
+          ? `\n${seg.markdown}\n`
+          : seg.text,
+    )
     .join("")
 }
 
@@ -206,7 +215,7 @@ export function insertSegmentsAtSelection(
     const node =
       seg.type === "file"
         ? createInlineFileElement(seg.path, seg.name, classes)
-        : document.createTextNode(seg.text)
+        : document.createTextNode(seg.type === "text" ? seg.text : seg.markdown)
     range.insertNode(node)
     range.setStartAfter(node)
     lastNode = node

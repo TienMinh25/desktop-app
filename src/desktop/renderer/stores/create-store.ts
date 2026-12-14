@@ -4,10 +4,16 @@ import { devtools, persist, type PersistOptions } from "zustand/middleware"
 declare const __APP_RENDERER_ENV__:
   | {
       APP_ENV?: string
+      APP_VERSION?: string
       ENABLE_API_LOG?: string
       ENABLE_IPC_LOG?: string
     }
   | undefined
+
+export function getAppVersion(): string {
+  const buildEnv = typeof __APP_RENDERER_ENV__ !== "undefined" ? __APP_RENDERER_ENV__ : undefined
+  return buildEnv?.APP_VERSION?.trim() || "1.0.0"
+}
 
 export function getAppEnvironment(): "sit" | "uat" | "prod" {
   const buildEnv = typeof __APP_RENDERER_ENV__ !== "undefined" ? __APP_RENDERER_ENV__ : undefined
