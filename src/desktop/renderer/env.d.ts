@@ -54,6 +54,7 @@ declare global {
     saveLspSettings: (settings: LspSettings) => Promise<LspServerStatus[]>
     openLspGuide: (serverId: string) => Promise<{ opened: boolean }>
     checkForUpdates: () => Promise<AppUpdaterState>
+    checkForUpdatesSilently?: () => Promise<AppUpdaterState | null>
     startUpdateDownload: () => Promise<{ started: boolean }>
     installDownloadedUpdate: () => void
     subscribeUpdaterStatus: (listener: (state: AppUpdaterState) => void) => () => void

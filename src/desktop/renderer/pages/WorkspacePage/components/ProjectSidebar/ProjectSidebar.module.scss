@@ -139,26 +139,6 @@
   }
 }
 
-.seeMoreSessionsBtn {
-  width: 100%;
-  margin-top: 2px;
-  padding: 5px 8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: $text-muted;
-  font-size: 12px;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition: color 0.12s ease, background-color 0.12s ease;
-
-  &:hover {
-    color: $text-primary;
-    background: var(--item-hover-bg);
-  }
-}
-
 .projectFolderIcon {
   flex: 0 0 14px;
   color: $text-muted;
@@ -200,45 +180,7 @@
       background: #e2e8f0;
     }
 
-    .sessionApprovalBadge {
-  flex: 0 0 auto;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(16, 185, 129, 0.16);
-  color: #34d399;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: nowrap;
-
-  :global([data-theme="light"]) & {
-    background: #dcfce7;
-    color: #15803d;
-  }
-}
-
-.sessionLoadingSpinner {
-  flex: 0 0 13px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 1.75px solid rgba(255, 255, 255, 0.2);
-  border-top-color: $text-secondary;
-  animation: sessionSpinnerRotate 0.75s linear infinite;
-
-  :global([data-theme="light"]) & {
-    border-color: rgba(15, 23, 42, 0.14);
-    border-top-color: $text-secondary;
-  }
-}
-
-@keyframes sessionSpinnerRotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.sessionActions {
+    .sessionActions {
       opacity: 1;
       pointer-events: auto;
     }
@@ -443,4 +385,33 @@
   color: $text-muted;
   font-size: 9.5px;
   line-height: 1.45;
+}
+
+.seeMoreSessionsRow {
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 8px 2px;
+}
+
+.seeMoreSessionsBtn {
+  width: auto;
+  padding: 2px 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: $text-muted;
+  font-family: $font-sans;
+  font-size: 11px;
+  font-style: italic;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color 0.14s ease, opacity 0.14s ease;
+
+  &:hover {
+    color: $text-primary;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }

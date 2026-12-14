@@ -29,7 +29,6 @@ function validCatalogPayload() {
               id: 202,
               model_name: "gpt-5-mini",
               release_date: "2026-01-01",
-              capabilities: { attachment: false, reasoning: true, temperature: true, tool_call: true, extra_cap: 1 },
               context_window: 128000,
               max_output: 16384,
               is_enable: true,
@@ -38,7 +37,6 @@ function validCatalogPayload() {
             {
               id: 201,
               model_name: "gpt-5",
-              capabilities: { attachment: true, reasoning: true, temperature: false, tool_call: true },
               context_window: 256000,
               max_output: 32768,
               is_enable: true,
@@ -47,7 +45,6 @@ function validCatalogPayload() {
             {
               id: 203,
               model_name: "gpt-disabled",
-              capabilities: { attachment: false, reasoning: false, temperature: true, tool_call: false },
               context_window: 32000,
               max_output: 4096,
               is_enable: false,
@@ -65,7 +62,6 @@ function validCatalogPayload() {
             {
               id: 301,
               model_name: "claude-hidden",
-              capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
               context_window: 200000,
               max_output: 8192,
               is_enable: true,
@@ -83,7 +79,6 @@ function validCatalogPayload() {
             {
               id: 101,
               model_name: "claude-sonnet",
-              capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
               context_window: 200000,
               max_output: 16384,
               is_enable: true,
@@ -131,7 +126,6 @@ test("ModelCatalogResponseSchema accepts valid payloads with unknown fields and 
         models: [{
           id: 1,
           model_name: "",
-          capabilities: { attachment: "yes", reasoning: true, temperature: true, tool_call: true },
           context_window: 1000,
           max_output: 100,
           is_enable: true,
@@ -147,7 +141,7 @@ test("fetchModelCatalog flattens, filters disabled items, and sorts by provider 
   const { http, seen } = backend(validCatalogPayload())
   expect(await fetchModelCatalog(http)).toEqual([
     {
-      id: 101, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
+      id: 101,
       modelName: "claude-sonnet",
       providerKey: "anthropic-main",
       protocol: "anthropic",
@@ -155,7 +149,7 @@ test("fetchModelCatalog flattens, filters disabled items, and sorts by provider 
       maxOutput: 16384,
     },
     {
-      id: 201, capabilities: { attachment: true, reasoning: true, temperature: false, tool_call: true },
+      id: 201,
       modelName: "gpt-5",
       providerKey: "openai-main",
       protocol: "openai-compatible",
@@ -163,7 +157,7 @@ test("fetchModelCatalog flattens, filters disabled items, and sorts by provider 
       maxOutput: 32768,
     },
     {
-      id: 202, capabilities: { attachment: false, reasoning: true, temperature: true, tool_call: true, extra_cap: 1 },
+      id: 202,
       modelName: "gpt-5-mini",
       providerKey: "openai-main",
       protocol: "openai-compatible",

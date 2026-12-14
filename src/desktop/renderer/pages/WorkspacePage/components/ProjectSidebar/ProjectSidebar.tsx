@@ -309,18 +309,20 @@ export function ProjectSidebar() {
                         )
                       })}
                         {hasMoreSessions && (
-                          <button
-                            type="button"
-                            className={styles.seeMoreSessionsBtn}
-                            onClick={() =>
-                              setExpandedSessionLists((prev) => ({
-                                ...prev,
-                                [project.id]: !showAllSessions,
-                              }))
-                            }
-                          >
-                            {showAllSessions ? "See less" : `See all (${projectSessions.length})`}
-                          </button>
+                          <div className={styles.seeMoreSessionsRow}>
+                            <button
+                              type="button"
+                              className={styles.seeMoreSessionsBtn}
+                              onClick={() =>
+                                setExpandedSessionLists((prev) => ({
+                                  ...prev,
+                                  [project.id]: !showAllSessions,
+                                }))
+                              }
+                            >
+                              {showAllSessions ? "See less" : `See all (${projectSessions.length})`}
+                            </button>
+                          </div>
                         )}
                       </>
                     )}

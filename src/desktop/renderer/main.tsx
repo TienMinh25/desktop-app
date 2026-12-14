@@ -1,10 +1,11 @@
-import { StrictMode, useEffect } from "react"
+import { StrictMode, useCallback, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { HARNESS_COMMAND_TYPES, HARNESS_EVENT_TYPES } from "../../contracts/message-types"
 import styles from "./App.module.scss"
 import { AlertCircleIcon, CheckCircleIcon, InfoCircleIcon } from "./assets/icons"
 import { TitleBar } from "./components/layout/TitleBar/TitleBar"
 import { ConfirmModal } from "./components/ui/ConfirmModal/ConfirmModal"
+import { StartupSplash } from "./components/ui/StartupSplash/StartupSplash"
 import {
   DebugLogViewer,
   DebugLogWindowPage,
@@ -100,6 +101,8 @@ function AppContent() {
   const theme = useThemeStore((state) => state.theme)
   const activeToast = useToastStore((state) => state.activeToast)
   const { dismissToast } = useToastStore((state) => state.actions)
+  const [showStartupSplash, setShowStartupSplash] = useState(true)
+  const handleSplashComplete = useCallback(() => setShowStartupSplash(false), [])
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme)
@@ -180,6 +183,8 @@ function AppContent() {
             onCancel={closeSignOutConfirm}
           />
         )}
+
+        {showStartupSplash && <StartupSplash onComplete={handleSplashComplete} />}
 
         <DebugLogViewer />
 

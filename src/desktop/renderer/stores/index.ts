@@ -34,6 +34,7 @@ export {
   getPromptSendBlockedReason,
   type FolderItem,
   type ProjectDraft,
+  type PastedTextChip,
   type PromptSegment,
   type SessionSettings,
 } from "./workspace/prompt-settings.store"

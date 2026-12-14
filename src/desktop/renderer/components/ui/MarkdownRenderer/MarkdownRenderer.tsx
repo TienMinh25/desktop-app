@@ -44,11 +44,11 @@ const INLINE_TOKEN_REGEX =
   /(`[^`]+`|\*\*[\s\S]+?\*\*|__[\s\S]+?__|~~[\s\S]+?~~|\*[^*\n]+\*|_[^_\n]+_|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;!?])/
 
 const PROBABLE_FILE_PATH_REGEX =
-  /^(?:[a-zA-Z]:[\\/]|(?:\.\.?[\\/])|(?:[\w.@~-]+[\\/])+)?[\w .@~-]+\.[a-zA-Z0-9]{1,8}(?:#L\d+(?:-L?\d+)?)?(?::\d+(?:-\d+)?)?$/
+  /^(?:[a-zA-Z]:[\\/]|\/|\.\.?[\\/])?(?:[\w .@~()-]+[\\/])*[\w .@~()-]+\.[a-zA-Z0-9]{1,8}(?:#L\d+(?:-L?\d+)?)?(?::\d+(?:-\d+)?)?$/
 
 function extractProbableFilePath(raw: string): string | null {
   const trimmed = raw.trim()
-  if (!trimmed || trimmed.includes("\n") || /[=(){};|&<>]/.test(trimmed)) return null
+  if (!trimmed || trimmed.includes("\n") || /[={};|&<>*?]/.test(trimmed)) return null
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed)) return null
   if (!PROBABLE_FILE_PATH_REGEX.test(trimmed)) return null
   return trimmed.replace(/:\d+(?:-\d+)?$/, "")
@@ -90,13 +90,19 @@ function LocalMarkdownImage({
   onOpenImage?: (image: LightboxImage) => void
 }) {
   const [dataUrl, setDataUrl] = useState<string | null>(null)
+  const [status, setStatus] = useState<"loading" | "loaded" | "error">("loading")
   const fullPath = resolveDisplayFullPath(targetPath, fallbackDirs)
   const dirsKey = fallbackDirs?.join("|") ?? ""
 
   useEffect(() => {
     let active = true
     const reader = window.desktop?.readImageFile
-    if (!reader) return
+    if (!reader) {
+      setStatus("error")
+      return
+    }
+    setStatus("loading")
+    setDataUrl(null)
 
     const tryRead = async () => {
       const dirs: Array<string | null> = dirsKey ? dirsKey.split("|") : [null]
@@ -104,13 +110,17 @@ function LocalMarkdownImage({
         try {
           const loaded = await reader(targetPath, dir)
           if (loaded?.dataUrl) {
-            if (active) setDataUrl(loaded.dataUrl)
+            if (active) {
+              setDataUrl(loaded.dataUrl)
+              setStatus("loaded")
+            }
             return
           }
         } catch {
           // Try next fallback directory
         }
       }
+      if (active) setStatus("error")
     }
 
     void tryRead()
@@ -119,14 +129,18 @@ function LocalMarkdownImage({
     }
   }, [targetPath, dirsKey])
 
-  if (!dataUrl) {
+  if (status === "loading") {
     return (
-      <FileLinkButton
-        targetPath={targetPath}
-        label={alt || targetPath}
-        fallbackDirs={fallbackDirs}
+      <div
+        className={styles.imageSkeleton}
+        role="status"
+        aria-label={`Loading ${alt || targetPath}`}
       />
     )
+  }
+
+  if (status === "error" || !dataUrl) {
+    return null
   }
 
   return (
@@ -143,11 +157,24 @@ function LocalMarkdownImage({
   )
 }
 
+interface CollectedImage {
+  targetPath: string
+  alt: string
+}
+
+function pushUniqueImage(list: CollectedImage[] | undefined, item: CollectedImage) {
+  if (!list) return
+  if (!list.some((existing) => existing.targetPath === item.targetPath)) {
+    list.push(item)
+  }
+}
+
 function renderInline(
   text: string,
   keyPrefix: string,
   fallbackDirs?: readonly string[],
   onOpenImage?: (image: LightboxImage) => void,
+  collectedImages?: CollectedImage[],
 ): ReactNode[] {
   const nodes: ReactNode[] = []
   let rest = text
@@ -170,7 +197,7 @@ function renderInline(
     if (token.startsWith("`") && token.endsWith("`")) {
       const codeText = token.slice(1, -1)
       const probablePath = extractProbableFilePath(codeText)
-      if (probablePath && isImagePath(probablePath)) {
+      if (probablePath && isImagePath(probablePath) && !collectedImages) {
         nodes.push(
           <LocalMarkdownImage
             key={key}
@@ -181,6 +208,12 @@ function renderInline(
           />,
         )
       } else if (probablePath) {
+        if (isImagePath(probablePath)) {
+          pushUniqueImage(collectedImages, {
+            targetPath: probablePath,
+            alt: getShortFileName(codeText),
+          })
+        }
         nodes.push(
           <FileLinkButton
             key={key}
@@ -202,13 +235,13 @@ function renderInline(
     ) {
       nodes.push(
         <strong key={key}>
-          {renderInline(token.slice(2, -2), `${key}-b`, fallbackDirs, onOpenImage)}
+          {renderInline(token.slice(2, -2), `${key}-b`, fallbackDirs, onOpenImage, collectedImages)}
         </strong>,
       )
     } else if (token.startsWith("~~") && token.endsWith("~~")) {
       nodes.push(
         <del key={key}>
-          {renderInline(token.slice(2, -2), `${key}-s`, fallbackDirs, onOpenImage)}
+          {renderInline(token.slice(2, -2), `${key}-s`, fallbackDirs, onOpenImage, collectedImages)}
         </del>,
       )
     } else if (
@@ -217,7 +250,7 @@ function renderInline(
     ) {
       nodes.push(
         <em key={key}>
-          {renderInline(token.slice(1, -1), `${key}-i`, fallbackDirs, onOpenImage)}
+          {renderInline(token.slice(1, -1), `${key}-i`, fallbackDirs, onOpenImage, collectedImages)}
         </em>,
       )
     } else if (token.startsWith("![")) {
@@ -238,15 +271,19 @@ function renderInline(
           </Tooltip>,
         )
       } else if (imgUrl && isLocalFileLink(imgUrl)) {
-        nodes.push(
-          <LocalMarkdownImage
-            key={key}
-            targetPath={imgUrl}
-            alt={imgAlt}
-            fallbackDirs={fallbackDirs}
-            onOpenImage={onOpenImage}
-          />,
-        )
+        if (collectedImages) {
+          pushUniqueImage(collectedImages, { targetPath: imgUrl, alt: imgAlt })
+        } else {
+          nodes.push(
+            <LocalMarkdownImage
+              key={key}
+              targetPath={imgUrl}
+              alt={imgAlt}
+              fallbackDirs={fallbackDirs}
+              onOpenImage={onOpenImage}
+            />,
+          )
+        }
       } else {
         nodes.push(token)
       }
@@ -261,12 +298,12 @@ function renderInline(
             target="_blank"
             rel="noreferrer"
           >
-            {renderInline(linkMatch[1]!, `${key}-a`, fallbackDirs, onOpenImage)}
+            {renderInline(linkMatch[1]!, `${key}-a`, fallbackDirs, onOpenImage, collectedImages)}
           </a>,
         )
       } else if (linkMatch && isLocalFileLink(linkMatch[2]!)) {
         const targetPath = linkMatch[2]!.trim()
-        if (isImagePath(targetPath)) {
+        if (isImagePath(targetPath) && !collectedImages) {
           nodes.push(
             <LocalMarkdownImage
               key={key}
@@ -277,6 +314,9 @@ function renderInline(
             />,
           )
         } else {
+          if (isImagePath(targetPath)) {
+            pushUniqueImage(collectedImages, { targetPath, alt: linkMatch[1]! })
+          }
           nodes.push(
             <FileLinkButton
               key={key}
@@ -439,17 +479,33 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
                 </table>
               </div>
             )
-          case "paragraph":
+          case "paragraph": {
+            const collectedImages: CollectedImage[] = []
+            const renderedLines = block.lines.map((line, lineIdx) => (
+              <Fragment key={`${key}-p-${lineIdx}`}>
+                {lineIdx > 0 && <br />}
+                {renderInline(line, `${key}-p-${lineIdx}`, fallbackDirs, onOpenImage, collectedImages)}
+              </Fragment>
+            ))
             return (
-              <p key={key} className={styles.paragraph}>
-                {block.lines.map((line, lineIdx) => (
-                  <Fragment key={`${key}-p-${lineIdx}`}>
-                    {lineIdx > 0 && <br />}
-                    {renderInline(line, `${key}-p-${lineIdx}`, fallbackDirs, onOpenImage)}
-                  </Fragment>
-                ))}
-              </p>
+              <Fragment key={key}>
+                <p className={styles.paragraph}>{renderedLines}</p>
+                {collectedImages.length > 0 && (
+                  <div className={styles.paragraphImageGallery}>
+                    {collectedImages.map((img, imgIdx) => (
+                      <LocalMarkdownImage
+                        key={`${key}-gallery-${imgIdx}`}
+                        targetPath={img.targetPath}
+                        alt={img.alt}
+                        fallbackDirs={fallbackDirs}
+                        onOpenImage={onOpenImage}
+                      />
+                    ))}
+                  </div>
+                )}
+              </Fragment>
             )
+          }
         }
       })}
     </div>
