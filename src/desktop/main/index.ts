@@ -3,7 +3,6 @@ import { basename, isAbsolute, join } from "node:path"
 import { mkdir } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, protocol, screen, shell, utilityProcess, type NativeImage, type UtilityProcess } from "electron"
-import electronUpdater from "electron-updater"
 import { HARNESS_COMMAND_TYPES, HARNESS_EVENT_TYPES } from "../../contracts/message-types"
 import { PermissionResponseCommandSchema, QuestionResponseCommandSchema, type HarnessCommand } from "../../contracts/commands"
 import type { HarnessEvent } from "../../contracts/events"
@@ -19,6 +18,7 @@ import { McpRegistryClient } from "../../domain/mcp-registry/mcp-registry-client
 import { validate } from "../../infrastructure/config/environment"
 import { LSP_SERVER_CATALOG } from "../../domain/lsp/lsp-registry"
 import { LspSettingsStore } from "./lsp-settings-store"
+import { SharePointUpdater } from "./sharepoint-updater"
 import { HarnessLifecycle } from "./harness-lifecycle"
 import { IPC_CHANNELS } from "../constants/ipcChannels"
 import { AuthService, AuthServiceError } from "./auth-service"
@@ -65,8 +65,6 @@ setLogForwarder((entry) => {
         }
     }
 })
-
-const { autoUpdater } = electronUpdater
 
 const HARNESS_READY_TIMEOUT_MS = 15_000
 const HARNESS_STOP_TIMEOUT_MS = 5_000
@@ -330,7 +328,9 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_RENAME, async (event, sessionI
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_DELETE, async (event, sessionId: unknown) => {
     requireTrustedSender(event)
-    deleteSession(getDb(), requireText(sessionId, "sessionId"), { harnessAlive: harness.alive })
+    const validSessionId = requireText(sessionId, "sessionId")
+    harness.readyProcess?.postMessage({ type: "deleteSession", sessionId: validSessionId })
+    deleteSession(getDb(), validSessionId, { harnessAlive: false })
 })
 ipcMain.handle(IPC_CHANNELS.SESSIONS_HISTORY, async (event, sessionId: unknown) => {
     requireTrustedSender(event)
@@ -384,51 +384,16 @@ function requireText(value: unknown, name: string): string {
 
 function broadcastUpdaterState(state: AppUpdaterState) {
     for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send(IPC_CHANNELS.UPDATER_STATUS, state)
+        if (!window.isDestroyed()) {
+            window.webContents.send(IPC_CHANNELS.UPDATER_STATUS, state)
+        }
     }
 }
 
-function setupAutoUpdater() {
-    autoUpdater.autoDownload = false
-    autoUpdater.autoInstallOnAppQuit = true
-
-    autoUpdater.on("checking-for-update", () => {
-        broadcastUpdaterState({ status: "checking" })
-    })
-    autoUpdater.on("update-available", (info) => {
-        broadcastUpdaterState({
-            status: "available",
-            version: info.version,
-            releaseDate: info.releaseDate,
-        })
-    })
-    autoUpdater.on("update-not-available", (info) => {
-        broadcastUpdaterState({
-            status: "not-available",
-            version: info?.version,
-        })
-    })
-    autoUpdater.on("download-progress", (progress) => {
-        broadcastUpdaterState({
-            status: "downloading",
-            percent: Math.round(progress.percent),
-            transferred: progress.transferred,
-            total: progress.total,
-        })
-    })
-    autoUpdater.on("update-downloaded", (info) => {
-        broadcastUpdaterState({
-            status: "downloaded",
-            version: info.version,
-        })
-    })
-    autoUpdater.on("error", (err) => {
-        broadcastUpdaterState({
-            status: "error",
-            message: err instanceof Error ? err.message : String(err),
-        })
-    })
-}
+const sharePointUpdater = new SharePointUpdater(
+    () => envConfig.UPDATE_FEED_URL,
+    broadcastUpdaterState,
+)
 
 function broadcastHarnessEvent(event: HarnessEvent) {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -548,7 +513,8 @@ function createWindow() {
         title: "C-CodeX Desktop",
         ...(icon ? { icon } : {}),
         autoHideMenuBar: true,
-        backgroundColor: "#0c0c0d",
+        show: false,
+        backgroundColor: "#061230",
         webPreferences: {
             preload: fileURLToPath(new URL("../preload/index.cjs", import.meta.url)),
             contextIsolation: true,
@@ -558,13 +524,33 @@ function createWindow() {
     if (icon) {
         window.setIcon(icon)
     }
-    window.on("maximize", () => {
-        if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, true)
+    const showWindowOnceReady = () => {
+        if (!window.isDestroyed() && !window.isVisible()) {
+            window.show()
+        }
+    }
+    const fallbackShowTimer = setTimeout(showWindowOnceReady, 2000)
+    window.once("ready-to-show", () => {
+        clearTimeout(fallbackShowTimer)
+        showWindowOnceReady()
     })
-    window.on("unmaximize", () => {
-        if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, false)
-    })
+    let lastMaximized = window.isMaximized() || window.isFullScreen()
+    const syncMaximizedState = () => {
+        if (window.isDestroyed()) return
+        const nextMaximized = window.isMaximized() || window.isFullScreen()
+        if (nextMaximized !== lastMaximized) {
+            lastMaximized = nextMaximized
+            window.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, nextMaximized)
+        }
+    }
+    window.on("maximize", syncMaximizedState)
+    window.on("unmaximize", syncMaximizedState)
+    window.on("enter-full-screen", syncMaximizedState)
+    window.on("leave-full-screen", syncMaximizedState)
+    window.on("resize", syncMaximizedState)
+    window.on("moved", syncMaximizedState)
     window.on("closed", () => {
+        clearTimeout(fallbackShowTimer)
         if (logWindow && !logWindow.isDestroyed()) {
             logWindow.close()
         }
@@ -599,7 +585,8 @@ function openLogWindow() {
         title: "C-CodeX Runtime Debug Logs",
         ...(icon ? { icon } : {}),
         autoHideMenuBar: true,
-        backgroundColor: "#0c0c0d",
+        show: false,
+        backgroundColor: "#061230",
         webPreferences: {
             preload: fileURLToPath(new URL("../preload/index.cjs", import.meta.url)),
             contextIsolation: true,
@@ -610,6 +597,9 @@ function openLogWindow() {
     if (icon) {
         child.setIcon(icon)
     }
+    child.once("ready-to-show", () => {
+        if (!child.isDestroyed()) child.show()
+    })
     child.on("closed", () => {
         if (logWindow === child) logWindow = null
     })
@@ -638,6 +628,9 @@ ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, (event) => {
         win.unmaximize()
     } else {
         win.maximize()
+    }
+    if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.WINDOW_MAXIMIZED_CHANGED, win.isMaximized() || win.isFullScreen())
     }
 })
 ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
@@ -852,30 +845,34 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.LSP_OPEN_GUIDE, async (event, serverId:
     await shell.openExternal(server.guideUrl)
     return { opened: true }
 })
+const isUpdateFeedConfigured = () =>
+    Boolean(envConfig.UPDATE_FEED_URL && envConfig.UPDATE_FEED_URL !== "https://updates.ccodex.com/releases")
+
 registerIpcHandler(ipcMain, IPC_CHANNELS.UPDATER_CHECK, async () => {
-    if (!app.isPackaged) {
-        return { status: "available", version: "1.2.0" } satisfies AppUpdaterState
+    if (!isUpdateFeedConfigured()) {
+        const errState: AppUpdaterState = {
+            status: "error",
+            message: `SharePoint update URL is not configured for ${envConfig.APP_ENV.toUpperCase()}.`,
+        }
+        broadcastUpdaterState(errState)
+        return errState
     }
-    const result = await autoUpdater.checkForUpdates()
-    return {
-        status: result?.updateInfo ? "available" : "not-available",
-        version: result?.updateInfo?.version ?? app.getVersion(),
-    } satisfies AppUpdaterState
+    return await sharePointUpdater.checkForUpdates()
+})
+registerIpcHandler(ipcMain, IPC_CHANNELS.UPDATER_CHECK_SILENT, async () => {
+    if (!isUpdateFeedConfigured()) return null
+    return await sharePointUpdater.checkForUpdatesSilently()
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.UPDATER_START, async () => {
-    if (!app.isPackaged) {
-        broadcastUpdaterState({ status: "downloading", percent: 45, transferred: 38, total: 84 })
-        setTimeout(() => {
-            broadcastUpdaterState({ status: "downloaded", version: "1.2.0" })
-        }, 600)
-        return { started: true }
+    if (!isUpdateFeedConfigured()) {
+        return { started: false }
     }
-    await autoUpdater.downloadUpdate()
+    await sharePointUpdater.downloadUpdate()
     return { started: true }
 })
 ipcMain.on(IPC_CHANNELS.UPDATER_INSTALL, () => {
     if (app.isPackaged) {
-        autoUpdater.quitAndInstall()
+        sharePointUpdater.installUpdate()
     }
 })
 
@@ -928,7 +925,6 @@ app.whenReady().then(async () => {
         })
     })
     powerMonitor.on("resume", resumeProjectSync)
-    setupAutoUpdater()
     await openMainWindow()
     app.on("activate", () => {
         if (quitState === "running" && BrowserWindow.getAllWindows().length === 0) void openMainWindow()

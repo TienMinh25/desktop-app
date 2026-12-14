@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import cmcLogoLogin from "../../assets/cmc_global_login.jpg"
-import { EyeIcon, EyeOffIcon, GridSquaresIcon, TextLinesIcon } from "../../assets/icons"
+import cCodexLogo from "../../assets/icons/c-codex-logo.svg"
+import { EyeIcon, EyeOffIcon, FolderOutlineIcon } from "../../assets/icons"
 import { APP_CONFIG, AUTH_VALIDATION, DESKTOP_MESSAGES } from "../../constants"
 import { useAuthStore } from "../../stores"
 import { classifyAuthError } from "../../utils/error-message"
+import { MoleculeCanvas } from "./components/MoleculeCanvas"
 import { TermsModal } from "./components/TermsModal"
 import styles from "./LoginPage.module.scss"
 
@@ -120,34 +121,71 @@ export function LoginPage({ showTermsModal = false }: LoginPageProps) {
     <div className={styles.viewLogin}>
       {/* Left Branding Column */}
       <div className={styles.loginLeft}>
+        <MoleculeCanvas className={styles.moleculeCanvas} />
+
         <div className={styles.brandContent}>
           <div className={styles.loginLogo}>
-            <img src={cmcLogoLogin} alt="CMC Global" />
+            <img src={cCodexLogo} alt="C-CodeX Logo" />
           </div>
-          <div className={styles.brandTitle}>C-CodeX</div>
-          <div className={styles.brandSubtitle}>Coding Agent</div>
+          <div className={styles.brandTitle}>
+            C-<span className={styles.brandTitleAccent}>CodeX</span>
+          </div>
+          <div className={styles.brandSubtitle}>AI Coding Assistant · Desktop App</div>
 
           <div className={styles.featureList}>
             <div className={styles.featureCard}>
               <div className={styles.featureIcon}>
-                <TextLinesIcon size={14} />
+                <FolderOutlineIcon size={15} />
               </div>
               <div>
-                <div className={styles.featureTitle}>AI Chat + Coding Agent</div>
-                <div className={styles.featureDesc}>Bound to your assigned projects</div>
+                <div className={styles.featureTitle}>Project-based Access</div>
+                <div className={styles.featureDesc}>Work in the projects assigned to you</div>
               </div>
             </div>
 
             <div className={styles.featureCard}>
               <div className={styles.featureIcon}>
-                <GridSquaresIcon size={14} />
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M3.5 4.5 7 8l-3.5 3.5M8.5 11.5h4"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+              <div>
+                <div className={styles.featureTitle}>AI Chat + Coding Agent</div>
+                <div className={styles.featureDesc}>Work in your workspace folder</div>
+              </div>
+            </div>
+
+            <div className={styles.featureCard}>
+              <div className={styles.featureIcon}>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="5" cy="4.5" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+                  <circle cx="11" cy="4.5" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+                  <circle cx="8" cy="11.5" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+                  <path
+                    d="M6.2 5.8 7.5 9.8M9.8 5.8 8.5 9.8"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </div>
               <div>
                 <div className={styles.featureTitle}>Multi-model Support</div>
-                <div className={styles.featureDesc}>OpenAI, Gemini, Claude, DeepSeek</div>
+                <div className={styles.featureDesc}>OpenAI, Claude, DeepSeek</div>
               </div>
             </div>
           </div>
+        </div>
+
+        <div className={styles.poweredByFooter}>
+          <span>Powered by</span>
+          <span>CMC Global</span>
         </div>
       </div>
 

@@ -115,6 +115,12 @@
   font-weight: 600;
 }
 
+.zoomMenuDivider {
+  height: 1px;
+  margin: 3px 4px;
+  background: $border-subtle;
+}
+
 .circleControlButton {
   width: 32px;
   height: 32px;
@@ -147,12 +153,16 @@
   align-items: center;
   justify-content: center;
   padding: $spacing-md;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .imageStageZoomed {
-  align-items: safe center;
-  justify-content: safe center;
+  cursor: grab;
+}
+
+.imageStageDragging {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .image {
@@ -164,6 +174,7 @@
   border-radius: $radius-md;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
   transition: width 0.12s ease;
+  user-select: none;
   animation: lightboxImageEnter 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

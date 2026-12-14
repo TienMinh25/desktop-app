@@ -16,6 +16,12 @@ export interface EnvConfig {
   readonly UPDATE_FEED_URL: string
 }
 
+const UPDATE_FEED_ENV_KEY: Record<AppEnvironment, string> = {
+  sit: "UPDATE_FEED_URL_SIT",
+  uat: "UPDATE_FEED_URL_UAT",
+  prod: "UPDATE_FEED_URL_PROD",
+}
+
 export class EnvConfigValidationError extends Error {
   constructor(readonly issues: readonly string[]) {
     super(`Invalid environment configuration:\n${issues.map((issue) => `- ${issue}`).join("\n")}`)
@@ -28,6 +34,10 @@ declare const __APP_BUILD_ENV__: Partial<Record<keyof EnvConfig, string>> | unde
 function resolveEnvSource(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const buildEnv = typeof __APP_BUILD_ENV__ !== "undefined" ? __APP_BUILD_ENV__ : undefined
   if (!buildEnv || source !== process.env) return source
+  const sourceFeedUrl =
+    source.UPDATE_FEED_URL && source.UPDATE_FEED_URL !== UPDATE_FEED_URL_DEFAULT
+      ? source.UPDATE_FEED_URL
+      : undefined
   return {
     ...source,
     APP_ENV: source.APP_ENV || buildEnv.APP_ENV,
@@ -36,7 +46,7 @@ function resolveEnvSource(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     BACKEND_HOST: source.BACKEND_HOST || buildEnv.BACKEND_HOST,
     MCP_REGISTRY_BASE_URL: source.MCP_REGISTRY_BASE_URL || buildEnv.MCP_REGISTRY_BASE_URL,
     MCP_REGISTRY_API_VERSION: source.MCP_REGISTRY_API_VERSION || buildEnv.MCP_REGISTRY_API_VERSION,
-    UPDATE_FEED_URL: source.UPDATE_FEED_URL || buildEnv.UPDATE_FEED_URL,
+    UPDATE_FEED_URL: sourceFeedUrl || buildEnv.UPDATE_FEED_URL || source.UPDATE_FEED_URL,
   }
 }
 
@@ -76,9 +86,10 @@ export function validate(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     () => validateMcpRegistryApiVersion(effectiveSource.MCP_REGISTRY_API_VERSION),
     MCP_REGISTRY_API_VERSION_DEFAULT,
   )
+  const envSpecificFeedUrl = effectiveSource[UPDATE_FEED_ENV_KEY[appEnv]]
   const updateFeedUrl = run(
     "UPDATE_FEED_URL",
-    () => validateUpdateFeedUrl(effectiveSource.UPDATE_FEED_URL),
+    () => validateUpdateFeedUrl(envSpecificFeedUrl || effectiveSource.UPDATE_FEED_URL),
     UPDATE_FEED_URL_DEFAULT,
   )
   if (issues.length) throw new EnvConfigValidationError(issues)
@@ -136,8 +147,31 @@ function validateMcpRegistryApiVersion(raw: string | undefined): string {
   return parseField(raw?.trim() || MCP_REGISTRY_API_VERSION_DEFAULT, schema)
 }
 
+/**
+ * Normalizes a SharePoint folder URL.
+ * Converts SharePoint Web UI links like `.../Forms/AllItems.aspx?id=/sites/.../Folder`
+ * into the direct folder URL `https://<host>/sites/.../Folder`.
+ */
+export function normalizeSharePointFeedUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  try {
+    const parsed = new URL(trimmed)
+    const idParam = parsed.searchParams.get("id")
+    if (idParam && parsed.pathname.toLowerCase().endsWith(".aspx")) {
+      const encodedSegments = idParam
+        .split("/")
+        .filter(Boolean)
+        .map((segment) => encodeURIComponent(segment))
+      return `${parsed.origin}/${encodedSegments.join("/")}`
+    }
+    return trimmed.replace(/\/+$/, "")
+  } catch {
+    return trimmed.replace(/\/+$/, "")
+  }
+}
+
 function validateUpdateFeedUrl(raw: string | undefined): string {
-  const value = raw?.trim() || UPDATE_FEED_URL_DEFAULT
+  const value = normalizeSharePointFeedUrl(raw?.trim() || UPDATE_FEED_URL_DEFAULT)
   const url = parseUrl(value)
   if (!isSecureProtocol(url)) throw new Error("must use HTTPS (HTTP is allowed only for localhost)")
   if (url.username || url.password || url.search || url.hash) throw new Error("must not contain credentials, query, or fragment")

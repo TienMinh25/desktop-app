@@ -1,17 +1,9 @@
 import { z } from "zod"
 import { createApiSuccessEnvelopeSchema } from "./api-response"
 
-const ModelCatalogCapabilitiesSchema = z.object({
-  attachment: z.boolean(),
-  reasoning: z.boolean(),
-  temperature: z.boolean(),
-  tool_call: z.boolean(),
-}).loose()
-
 const ModelCatalogModelSchema = z.object({
   id: z.number(),
   model_name: z.string().min(1),
-  capabilities: ModelCatalogCapabilitiesSchema,
   context_window: z.number(),
   max_output: z.number(),
   is_enable: z.boolean(),
@@ -38,7 +30,6 @@ export type ModelCatalogResponse = z.input<typeof ModelCatalogResponseSchema>
 
 export interface ModelCatalogEntry {
   id: number
-  capabilities: z.infer<typeof ModelCatalogCapabilitiesSchema>
   modelName: string
   providerKey: string
   protocol: string

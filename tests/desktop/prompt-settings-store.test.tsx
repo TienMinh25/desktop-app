@@ -9,7 +9,7 @@ import {
 } from "../../src/desktop/renderer/stores/workspace/prompt-settings.store"
 
 const CLAUDE: ModelCatalogEntry = {
-  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
+  id: 1,
   modelName: "claude-sonnet",
   providerKey: "anthropic-main",
   protocol: "anthropic",
@@ -18,7 +18,7 @@ const CLAUDE: ModelCatalogEntry = {
 }
 
 const GPT: ModelCatalogEntry = {
-  id: 1, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
+  id: 1,
   modelName: "gpt-5",
   providerKey: "openai-main",
   protocol: "openai-compatible",
@@ -106,4 +106,46 @@ test("catalog load failure blocks prompt sending and shows the error, a later lo
       expect(getPromptSendBlockedReason(recoveredState)).toBeNull()
     },
   )
+})
+
+test("skipFullAccessWarningSessions is scoped per session and promotes from draft to new session", () => {
+  const { actions } = usePromptSettingsStore.getState()
+  actions.reset()
+
+  actions.setSkipFullAccessWarning("sess-a", true)
+  expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["sess-a"]).toBe(true)
+  expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["sess-b"]).toBeUndefined()
+
+  actions.setSkipFullAccessWarning("draft:proj-1", true)
+  actions.promoteDraftToSession("proj-1", "sess-new")
+  const afterPromote = usePromptSettingsStore.getState().skipFullAccessWarningSessions
+  expect(afterPromote["sess-new"]).toBe(true)
+  expect(afterPromote["draft:proj-1"]).toBeUndefined()
+
+  actions.setSkipFullAccessWarning("draft:proj-2", true)
+  actions.clearProjectDraft("proj-2")
+  expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["draft:proj-2"]).toBeUndefined()
+
+  actions.clearSessionSettings("sess-a")
+  expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["sess-a"]).toBeUndefined()
+  actions.reset()
+})
+
+test("sessionSettings preserves table segments and pastedTextChips across session switches", () => {
+  const { actions } = usePromptSettingsStore.getState()
+  actions.reset()
+
+  const tableSeg = { type: "table" as const, markdown: "| A | B |\n| --- | --- |\n| 1 | 2 |" }
+  const chip = { id: "chip-1", title: "Long text", content: "x".repeat(1500) }
+  actions.updateSessionSettings("sess-a", {
+    segments: [tableSeg],
+    pastedTextChips: [chip],
+  })
+  actions.updateSessionSettings("sess-b", { promptText: "hello" })
+
+  const state = usePromptSettingsStore.getState()
+  expect(state.sessionSettings["sess-a"]?.segments).toEqual([tableSeg])
+  expect(state.sessionSettings["sess-a"]?.pastedTextChips).toEqual([chip])
+  expect(state.sessionSettings["sess-b"]?.segments).toEqual([])
+  actions.reset()
 })

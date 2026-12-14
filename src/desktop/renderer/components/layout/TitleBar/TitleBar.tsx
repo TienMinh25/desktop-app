@@ -26,14 +26,25 @@ export function TitleBar({ title = APP_CONFIG.APP_TITLE }: TitleBarProps) {
 
   useEffect(() => {
     let active = true
-    void window.desktop?.isWindowMaximized?.().then((maximized) => {
-      if (active) setIsMaximized(maximized)
-    })
+    const syncMaximized = () => {
+      void window.desktop?.isWindowMaximized?.().then((maximized) => {
+        if (active) setIsMaximized(maximized)
+      })
+    }
+    syncMaximized()
     const unsubscribe = window.desktop?.subscribeWindowMaximized?.((maximized) => {
       setIsMaximized(maximized)
     })
+    let rafId = 0
+    const handleResize = () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+      rafId = window.requestAnimationFrame(syncMaximized)
+    }
+    window.addEventListener("resize", handleResize)
     return () => {
       active = false
+      if (rafId) window.cancelAnimationFrame(rafId)
+      window.removeEventListener("resize", handleResize)
       unsubscribe?.()
     }
   }, [])

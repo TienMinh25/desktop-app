@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { SessionHistoryTurn } from "../../../../../../contracts/session-history"
 import { STREAMING_DISPLAY_CONFIG } from "../../../../constants"
-import type { RetiredTurnExtras, TurnState } from "../../../../stores"
+import { usePromptSettingsStore, type RetiredTurnExtras, type TurnState } from "../../../../stores"
 import { CheckIcon, CopyIcon, FileIcon } from "../../../../assets/icons"
 import { ImageLightbox, type LightboxImage } from "../../../../components/ui/ImageLightbox/ImageLightbox"
 import { MarkdownRenderer } from "../../../../components/ui/MarkdownRenderer/MarkdownRenderer"
@@ -72,34 +72,58 @@ function Todos({ todos }: { todos: TurnState["todos"] }) {
   )
 }
 
+function isAbsoluteLocalPath(value: string): boolean {
+  return /^(?:[a-zA-Z]:[\\/]|\/|\\\\)/.test(value.trim())
+}
+
 function extractParentDir(filePath: string): string | null {
   const trimmed = filePath.trim()
+  if (!isAbsoluteLocalPath(trimmed) || /["';|&<>]/.test(trimmed)) return null
   const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
   return idx > 0 ? trimmed.slice(0, idx) : null
 }
 
+const FILE_TOOL_NAMES = new Set(["read", "write", "edit", "patch", "view_file", "create_file"])
+
 function extractTurnFallbackDirs(
   prompt: string,
   workspacePath?: string | null,
-  toolCalls?: readonly { detail?: string }[],
+  toolCalls?: readonly { name?: string; detail?: string }[],
 ): string[] {
   const dirs: string[] = []
   const addDir = (dir: string | null | undefined) => {
-    if (dir && !dirs.includes(dir)) dirs.push(dir)
+    const trimmed = dir?.trim()
+    if (trimmed && isAbsoluteLocalPath(trimmed) && !/["';|&<>]/.test(trimmed) && !dirs.includes(trimmed)) {
+      dirs.push(trimmed)
+    }
   }
 
+  addDir(workspacePath)
   for (const match of prompt.matchAll(/@\[([^[\]]+)\]/g)) {
     const filePath = match[1]
     if (filePath) addDir(extractParentDir(filePath))
   }
   if (toolCalls) {
     for (const call of toolCalls) {
-      if (call.detail) addDir(extractParentDir(call.detail))
+      if (call.detail && (!call.name || FILE_TOOL_NAMES.has(call.name.toLowerCase()))) {
+        addDir(extractParentDir(call.detail))
+      }
     }
   }
-  addDir(workspacePath)
   return dirs
 }
+
+function stripMarkdownForPreview(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[#>*_`~|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+const MARKDOWN_TABLE_PATTERN = /(?:^|\n)\|[^\n]+\|\r?\n\|\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|/m
 
 function renderPromptWithFiles(prompt: string) {
   const pattern = /@\[([^[\]]+)\]/g
@@ -120,10 +144,16 @@ function renderPromptWithFiles(prompt: string) {
   if (lastIndex < prompt.length) {
     nodes.push(prompt.slice(lastIndex))
   }
-  if (nodes.length === 0) return prompt
-  return nodes.map((part) =>
+  if (nodes.length === 0) {
+    return MARKDOWN_TABLE_PATTERN.test(prompt) ? <MarkdownRenderer content={prompt} /> : prompt
+  }
+  return nodes.map((part, index) =>
     typeof part === "string" ? (
-      part
+      MARKDOWN_TABLE_PATTERN.test(part) ? (
+        <MarkdownRenderer key={`md-${index}`} content={part} />
+      ) : (
+        part
+      )
     ) : (
       <Tooltip key={part.key} content={part.path}>
         <button
@@ -159,15 +189,6 @@ function UserPrompt({
 
   return (
     <div className={styles.msgUserRow}>
-      <button
-        type="button"
-        className={`${styles.copyPromptBtn} ${copied ? styles.copied : ""}`}
-        title={copied ? "Copied" : "Copy prompt"}
-        aria-label={copied ? "Copied" : "Copy prompt"}
-        onClick={copyPrompt}
-      >
-        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-      </button>
       <div className={styles.msgUserContent}>
         {images && images.length > 0 && (
           <div className={styles.userImagesList}>
@@ -190,6 +211,15 @@ function UserPrompt({
           </div>
         )}
         <div className={styles.msgUserBubble}>{renderPromptWithFiles(prompt)}</div>
+        <button
+          type="button"
+          className={`${styles.copyPromptBtn} ${copied ? styles.copied : ""}`}
+          title={copied ? "Copied" : "Copy prompt"}
+          aria-label={copied ? "Copied" : "Copy prompt"}
+          onClick={copyPrompt}
+        >
+          {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+        </button>
       </div>
     </div>
   )
@@ -415,16 +445,18 @@ function ToolCallsCard({ toolCalls }: { toolCalls: SessionHistoryTurn["toolCalls
 
 function RuntimeTurn({
   liveTurn,
+  workspacePath,
   revealedLengths,
   onOpenImage,
 }: {
   liveTurn: TurnState
+  workspacePath: string | null
   revealedLengths: Map<string, number>
   onOpenImage: (image: LightboxImage) => void
 }) {
   const smoothedText = useSmoothedText(liveTurn.assistantText, liveTurn.requestId, revealedLengths)
   const liveToolCalls = liveTurn.toolCalls ?? []
-  const fallbackDirs = extractTurnFallbackDirs(liveTurn.prompt, null, liveToolCalls)
+  const fallbackDirs = extractTurnFallbackDirs(liveTurn.prompt, workspacePath, liveToolCalls)
   const isThinking = liveTurn.isStreaming && !liveTurn.permission && !liveTurn.question
 
   return (
@@ -466,11 +498,15 @@ export function ConversationStream({
   pendingHistoryTurns = [],
   liveTurn,
 }: ConversationStreamProps) {
+  const selectedFolderPath = usePromptSettingsStore((state) => state.selectedFolder?.path ?? null)
   const [pathProblems, setPathProblems] = useState<Record<string, string | null>>({})
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null)
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
+  const [hoveredTurnId, setHoveredTurnId] = useState<string | null>(null)
   const [revealedLengths] = useState(() => new Map<string, number>())
   const scrollAreaRef = useRef<HTMLDivElement>(null)
   const scrollContentRef = useRef<HTMLDivElement>(null)
+  const turnElementsRef = useRef<Map<string, HTMLDivElement>>(new Map())
   const shouldAutoScrollRef = useRef(true)
   const scrollRafRef = useRef<number | null>(null)
   const prevTurnCountRef = useRef(0)
@@ -542,8 +578,44 @@ export function ConversationStream({
     liveTurn?.question,
   ])
 
+  const runtimeTurns = liveTurn ? [...pendingHistoryTurns, liveTurn] : pendingHistoryTurns
+  const minimapItems = [
+    ...historyTurns
+      .filter((turn) => Boolean(turn.prompt?.trim() || turn.assistantText?.trim()))
+      .map((turn) => ({
+        id: `history-${turn.userSeq}-${turn.assistantSeq}`,
+        prompt: turn.prompt?.trim() || "Attached files",
+        assistantPreview: stripMarkdownForPreview(turn.assistantText ?? ""),
+      })),
+    ...runtimeTurns
+      .filter((turn) => Boolean(turn.prompt?.trim() || turn.assistantText?.trim()))
+      .map((turn) => ({
+        id: `live-${turn.requestId}`,
+        prompt: turn.prompt?.trim() || "Attached files",
+        assistantPreview: stripMarkdownForPreview(turn.assistantText ?? ""),
+      })),
+  ]
+
+  const updateActiveTurnFromScroll = () => {
+    const container = scrollAreaRef.current
+    if (!container || minimapItems.length === 0) return
+    const containerTop = container.getBoundingClientRect().top
+    let bestId: string | null = minimapItems[0]?.id ?? null
+    let bestOffset = Number.NEGATIVE_INFINITY
+    for (const item of minimapItems) {
+      const el = turnElementsRef.current.get(item.id)
+      if (!el) continue
+      const topOffset = el.getBoundingClientRect().top - containerTop
+      if (topOffset <= 120 && topOffset > bestOffset) {
+        bestOffset = topOffset
+        bestId = item.id
+      }
+    }
+    if (bestId) setActiveTurnId(bestId)
+  }
+
   return (
-    <>
+    <div className={styles.chatContainer}>
       <div
         ref={scrollAreaRef}
         className={styles.chatScrollArea}
@@ -552,11 +624,21 @@ export function ConversationStream({
           const el = scrollAreaRef.current
           if (!el) return
           shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          updateActiveTurnFromScroll()
         }}
       >
         <div ref={scrollContentRef} className={styles.chatScrollContent}>
-        {historyTurns.map((turn, index) => (
-          <Fragment key={`${turn.userSeq}-${turn.assistantSeq}`}>
+        {historyTurns.map((turn, index) => {
+          const turnId = `history-${turn.userSeq}-${turn.assistantSeq}`
+          return (
+          <div
+            key={turnId}
+            ref={(el) => {
+              if (el) turnElementsRef.current.set(turnId, el)
+              else turnElementsRef.current.delete(turnId)
+            }}
+            className={styles.turnAnchor}
+          >
             {(turn.prompt || (turn.userMedia && turn.userMedia.length > 0)) && (
               <UserPrompt
                 prompt={turn.prompt}
@@ -627,23 +709,103 @@ export function ConversationStream({
               )}
               <TurnStatus message={turn.errorMessage || (turn.state === "failed" ? "This turn failed." : null)} />
             </div>
-          </Fragment>
-        ))}
-        {(liveTurn ? [...pendingHistoryTurns, liveTurn] : pendingHistoryTurns).map(turn => (
-          <RuntimeTurn
-            key={turn.requestId}
-            liveTurn={turn}
-            revealedLengths={revealedLengths}
-            onOpenImage={setLightboxImage}
-          />
-        ))}
+          </div>
+          )
+        })}
+        {runtimeTurns.map((turn) => {
+          const turnId = `live-${turn.requestId}`
+          return (
+          <div
+            key={turnId}
+            ref={(el) => {
+              if (el) turnElementsRef.current.set(turnId, el)
+              else turnElementsRef.current.delete(turnId)
+            }}
+            className={styles.turnAnchor}
+          >
+            <RuntimeTurn
+              liveTurn={turn}
+              workspacePath={selectedFolderPath}
+              revealedLengths={revealedLengths}
+              onOpenImage={setLightboxImage}
+            />
+          </div>
+          )
+        })}
         </div>
       </div>
+
+      {minimapItems.length > 0 && (
+        <nav
+          className={styles.minimapRail}
+          aria-label="Prompt timeline"
+          onMouseLeave={() => setHoveredTurnId(null)}
+        >
+          {minimapItems.map((item, idx) => {
+            const focusedIndex = minimapItems.findIndex(
+              (entry) => entry.id === (hoveredTurnId ?? activeTurnId ?? minimapItems[minimapItems.length - 1]?.id),
+            )
+            const dist = focusedIndex >= 0 ? Math.abs(idx - focusedIndex) : 99
+            const isPrimary = dist === 0
+            const isNeighbor = dist === 1 || dist === 2
+            const isHovered = hoveredTurnId === item.id
+
+            return (
+              <div
+                key={item.id}
+                className={styles.minimapTickWrap}
+                onMouseEnter={() => setHoveredTurnId(item.id)}
+              >
+                {isHovered && (
+                  <div className={styles.minimapPopover} role="tooltip">
+                    <div className={styles.minimapPopoverHeader}>
+                      <span className={styles.minimapPopoverPrompt}>{item.prompt}</span>
+                      <svg
+                        className={styles.minimapPopoverIcon}
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-3-5 3v-10a1 1 0 0 1 1-1Z"
+                          stroke="currentColor"
+                          strokeWidth="1.25"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </div>
+                    {item.assistantPreview && (
+                      <div className={styles.minimapPopoverAnswer}>{item.assistantPreview}</div>
+                    )}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className={`${styles.minimapTickBtn} ${isPrimary ? styles.minimapTickActive : ""} ${
+                    isNeighbor ? styles.minimapTickNear : ""
+                  }`}
+                  aria-label={`Jump to prompt: ${item.prompt}`}
+                  onClick={() => {
+                    const targetEl = turnElementsRef.current.get(item.id)
+                    targetEl?.scrollIntoView({ behavior: "smooth", block: "start" })
+                    setActiveTurnId(item.id)
+                  }}
+                >
+                  <span className={styles.minimapTickBar} />
+                </button>
+              </div>
+            )
+          })}
+        </nav>
+      )}
+
       <ImageLightbox
         image={lightboxImage}
         onClose={() => setLightboxImage(null)}
         fallbackFocusRef={scrollAreaRef}
       />
-    </>
+    </div>
   )
 }

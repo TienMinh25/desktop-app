@@ -16,6 +16,11 @@ import {
   toFileName,
   type InlineFileClassNames,
 } from "../utils/editor-segments"
+import {
+  createInlineTableElement,
+  extractPastedTable,
+  isLongPlainText,
+} from "../utils/table-paste"
 
 export interface MentionRange {
   start: number
@@ -28,8 +33,11 @@ interface UsePromptEditorOptions {
   hasActiveDock: boolean
   selectedFolderPath?: string
   inlineFileClasses: InlineFileClassNames
+  tableWrapClass: string
   syncStoreFromEditor: () => void
   enqueueImageFiles: (files: File[]) => void
+  onLongTextPaste: (content: string) => void
+  onTablePaste: () => void
   onSubmit: () => void
 }
 
@@ -42,8 +50,11 @@ export function usePromptEditor({
   hasActiveDock,
   selectedFolderPath,
   inlineFileClasses,
+  tableWrapClass,
   syncStoreFromEditor,
   enqueueImageFiles,
+  onLongTextPaste,
+  onTablePaste,
   onSubmit,
 }: UsePromptEditorOptions) {
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false)
@@ -253,6 +264,39 @@ export function usePromptEditor({
   }
 
   const handleEditorPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const el = editorRef.current
+    const html = event.clipboardData?.getData("text/html") ?? ""
+    const plainText = event.clipboardData?.getData("text/plain") ?? ""
+
+    // Check for Excel/CSV/TSV table BEFORE image items (Excel puts both image & HTML/TSV on clipboard)
+    const tableRows = extractPastedTable(html, plainText)
+    if (tableRows && el) {
+      event.preventDefault()
+      const tableNode = createInlineTableElement(tableRows, tableWrapClass)
+      const selection = window.getSelection()
+      const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : document.createRange()
+      if (!selection || selection.rangeCount === 0 || !el.contains(range.commonAncestorContainer)) {
+        range.selectNodeContents(el)
+        range.collapse(false)
+      } else {
+        range.deleteContents()
+      }
+      range.insertNode(tableNode)
+      const trailingBreak = document.createTextNode("\n")
+      range.setStartAfter(tableNode)
+      range.insertNode(trailingBreak)
+      if (selection) {
+        const nextRange = document.createRange()
+        nextRange.setStartAfter(trailingBreak)
+        nextRange.collapse(true)
+        selection.removeAllRanges()
+        selection.addRange(nextRange)
+      }
+      syncStoreFromEditor()
+      onTablePaste()
+      return
+    }
+
     const imageFiles = Array.from(event.clipboardData?.items ?? [])
       .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
       .map((item) => item.getAsFile())
@@ -264,7 +308,6 @@ export function usePromptEditor({
       return
     }
 
-    const el = editorRef.current
     if (!el) return
     const serialized = event.clipboardData?.getData(CLIPBOARD_SEGMENTS_MIME)
     if (serialized) {
@@ -281,15 +324,19 @@ export function usePromptEditor({
       }
     }
 
-    const plainText = event.clipboardData?.getData("text/plain")
-    if (typeof plainText === "string") {
+    if (plainText) {
       event.preventDefault()
       const parsedSegments = parsePlainTextToSegments(plainText)
       if (parsedSegments.some((s) => s.type === "file")) {
         insertSegmentsAtSelection(el, parsedSegments, inlineFileClasses)
-      } else {
-        document.execCommand("insertText", false, plainText)
+        syncStoreFromEditor()
+        return
       }
+      if (isLongPlainText(plainText)) {
+        onLongTextPaste(plainText)
+        return
+      }
+      document.execCommand("insertText", false, plainText)
       syncStoreFromEditor()
     }
   }

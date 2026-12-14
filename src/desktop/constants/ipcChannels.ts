@@ -27,6 +27,7 @@ export const IPC_CHANNELS = {
   LSP_SAVE_SETTINGS: "lsp:save-settings",
   LSP_OPEN_GUIDE: "lsp:open-guide",
   UPDATER_CHECK: "updater:check",
+  UPDATER_CHECK_SILENT: "updater:check-silent",
   UPDATER_START: "updater:start",
   UPDATER_INSTALL: "updater:install",
   UPDATER_STATUS: "updater:status",

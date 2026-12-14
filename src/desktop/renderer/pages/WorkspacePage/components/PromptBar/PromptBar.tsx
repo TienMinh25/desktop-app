@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ApprovalMode } from "../../../../../../contracts/permissions"
-import { PlusIcon, SendArrowIcon, StopSquareIcon } from "../../../../assets/icons"
+import { CloseIcon, PlusIcon, SendArrowIcon, StopSquareIcon } from "../../../../assets/icons"
 import { DESKTOP_MESSAGES } from "../../../../constants"
 import { ImageLightbox, type LightboxImage } from "../../../../components/ui/ImageLightbox/ImageLightbox"
+import { Tooltip } from "../../../../components/ui/Tooltip/Tooltip"
 import {
   getPromptSendBlockedReason,
   toast,
@@ -10,6 +11,7 @@ import {
   useCustomizeStore,
   useProjectStore,
   usePromptSettingsStore,
+  type PastedTextChip,
   type PromptSegment,
   type ProjectDraft,
   type SessionSettings,
@@ -40,16 +42,19 @@ import {
   serializeEditor,
   type InlineFileClassNames,
 } from "./utils/editor-segments"
+import { buildLongPasteTitle, createInlineTableElement, parseMarkdownTable } from "./utils/table-paste"
 
 export function PromptBar() {
   const [hasEditorContent, setHasEditorContent] = useState(false)
+  const [pastedTextChips, setPastedTextChips] = useState<PastedTextChip[]>([])
+  const [isEditorExpanded, setIsEditorExpanded] = useState(false)
+  const [isEditorOverflowing, setIsEditorOverflowing] = useState(false)
   const models = usePromptSettingsStore((state) => state.models)
   const isCatalogLoading = usePromptSettingsStore((state) => state.isCatalogLoading)
   const catalogError = usePromptSettingsStore((state) => state.catalogError)
   const selectedModel = usePromptSettingsStore((state) => state.selectedModel)
   const selectedEffort = usePromptSettingsStore((state) => state.selectedEffort)
   const approvalMode = usePromptSettingsStore((state) => state.approvalMode)
-  const skipFullAccessWarning = usePromptSettingsStore((state) => state.skipFullAccessWarning)
   const selectedFolder = usePromptSettingsStore((state) => state.selectedFolder)
   const recentFolders = usePromptSettingsStore((state) => state.recentFolders)
   const {
@@ -70,6 +75,10 @@ export function PromptBar() {
   const { createSessionForPrompt, clearPromptFocus } = useProjectStore((state) => state.actions)
 
   const sessionKey = activeSessionId ? String(activeSessionId) : ""
+  const warningSessionKey = activeSessionId ?? (selectedProjectId ? `draft:${selectedProjectId}` : "")
+  const skipFullAccessWarning = usePromptSettingsStore((state) =>
+    Boolean(warningSessionKey && state.skipFullAccessWarningSessions[warningSessionKey]),
+  )
   const isStreaming = useChatStore((state) => Boolean(sessionKey && state.turns[sessionKey]?.isStreaming))
   const activePermission = useChatStore((state) => (sessionKey ? state.turns[sessionKey]?.permission ?? null : null))
   const activeQuestion = useChatStore((state) => (sessionKey ? state.turns[sessionKey]?.question ?? null : null))
@@ -127,14 +136,34 @@ export function PromptBar() {
     onImagesChanged: (images) => syncActiveTargetSettings({ images }),
   })
 
+  const measureEditorOverflow = useCallback(() => {
+    const el = editorRef.current
+    if (!el) return
+    const prevMinHeight = el.style.minHeight
+    el.style.minHeight = "0px"
+    const naturalHeight = el.scrollHeight
+    el.style.minHeight = prevMinHeight
+    const overflows = naturalHeight > 140
+    setIsEditorOverflowing(overflows)
+    if (!overflows) {
+      setIsEditorExpanded(false)
+    }
+  }, [])
+
   const syncStoreFromEditor = useCallback(() => {
     const el = editorRef.current
     if (!el) return
     const segments = serializeEditor(el)
     const plainText = segmentsToPlainText(segments)
-    setHasEditorContent(segments.some((s) => s.type === "file" || s.text.length > 0))
+    const hasContent = segments.some((s) => s.type === "file" || s.type === "table" || s.text.length > 0)
+    setHasEditorContent(hasContent)
+    if (!hasContent) {
+      setIsEditorExpanded(false)
+      setIsEditorOverflowing(false)
+    }
     syncActiveTargetSettings({ promptText: plainText, segments })
-  }, [syncActiveTargetSettings])
+    requestAnimationFrame(measureEditorOverflow)
+  }, [measureEditorOverflow, syncActiveTargetSettings])
 
   const renderSegmentsToEditor = useCallback(
     (segments: readonly PromptSegment[], fallbackText = "") => {
@@ -143,21 +172,75 @@ export function PromptBar() {
       el.textContent = ""
       if (segments.length > 0) {
         for (const seg of segments) {
-          el.appendChild(
-            seg.type === "text"
-              ? document.createTextNode(seg.text)
-              : createInlineFileElement(seg.path, seg.name, inlineFileClasses),
-          )
+          if (seg.type === "text") {
+            el.appendChild(document.createTextNode(seg.text))
+          } else if (seg.type === "file") {
+            el.appendChild(createInlineFileElement(seg.path, seg.name, inlineFileClasses))
+          } else {
+            const rows = parseMarkdownTable(seg.markdown)
+            el.appendChild(
+              rows
+                ? createInlineTableElement(rows, styles.inlineTableWrap ?? "")
+                : document.createTextNode(seg.markdown),
+            )
+          }
         }
       } else if (fallbackText) {
         el.appendChild(document.createTextNode(fallbackText))
       }
-      setHasEditorContent(segments.some((s) => s.type === "file" || s.text.length > 0) || fallbackText.length > 0)
+      const hasContent =
+        segments.some((s) => s.type === "file" || s.type === "table" || s.text.length > 0) ||
+        fallbackText.length > 0
+      setHasEditorContent(hasContent)
+      if (!hasContent) {
+        setIsEditorExpanded(false)
+        setIsEditorOverflowing(false)
+      }
+      requestAnimationFrame(measureEditorOverflow)
     },
-    [inlineFileClasses],
+    [inlineFileClasses, measureEditorOverflow],
   )
 
   const submitPromptRef = useRef<() => void>(() => {})
+
+  const updatePastedChips = useCallback(
+    (updater: (prev: PastedTextChip[]) => PastedTextChip[]) => {
+      setPastedTextChips((prev) => {
+        const next = updater(prev)
+        syncActiveTargetSettings({ pastedTextChips: next })
+        return next
+      })
+    },
+    [syncActiveTargetSettings],
+  )
+
+  const handleLongTextPaste = useCallback(
+    (content: string) => {
+      updatePastedChips((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          title: buildLongPasteTitle(content),
+          content,
+        },
+      ])
+    },
+    [updatePastedChips],
+  )
+
+  const handleTablePaste = useCallback(() => {
+    requestAnimationFrame(() => {
+      const el = editorRef.current
+      if (!el) return
+      measureEditorOverflow()
+      if (el.scrollHeight > 180) {
+        setIsEditorExpanded(true)
+      }
+      requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight
+      })
+    })
+  }, [measureEditorOverflow])
 
   const {
     isAttachMenuOpen,
@@ -182,24 +265,32 @@ export function PromptBar() {
     hasActiveDock,
     selectedFolderPath: selectedFolder?.path,
     inlineFileClasses,
+    tableWrapClass: styles.inlineTableWrap ?? "",
     syncStoreFromEditor,
     enqueueImageFiles,
+    onLongTextPaste: handleLongTextPaste,
+    onTablePaste: handleTablePaste,
     onSubmit: () => submitPromptRef.current(),
   })
 
   useEffect(() => {
     draftGenerationRef.current += 1
+    setIsEditorExpanded(false)
+    setIsEditorOverflowing(false)
     if (activeSessionId === null && selectedProjectId) {
       const draft = usePromptSettingsStore.getState().drafts[selectedProjectId]
       renderSegmentsToEditor(draft?.segments ?? [], draft?.promptText ?? "")
       setImagesDirect(draft?.images ?? [])
+      setPastedTextChips(draft?.pastedTextChips ?? [])
     } else if (activeSessionId !== null) {
       const saved = usePromptSettingsStore.getState().sessionSettings[activeSessionId]
       renderSegmentsToEditor(saved?.segments ?? [], saved?.promptText ?? "")
       setImagesDirect(saved?.images ?? [])
+      setPastedTextChips(saved?.pastedTextChips ?? [])
     } else {
       renderSegmentsToEditor([], "")
       setImagesDirect([])
+      setPastedTextChips([])
     }
     setMentionRange(null)
   }, [selectedProjectId, activeSessionId, renderSegmentsToEditor, setImagesDirect, setMentionRange])
@@ -249,7 +340,8 @@ export function PromptBar() {
 
   const catalogModel = models.find((model) => model.modelName === selectedModel)
   const activeQueue = sessionKey ? (queuedPrompts[sessionKey] ?? []) : []
-  const hasPromptText = hasEditorContent || pastedImages.length > 0 || pendingImageCount > 0
+  const hasPromptText =
+    hasEditorContent || pastedImages.length > 0 || pendingImageCount > 0 || pastedTextChips.length > 0
   const showPauseButton = isStreaming && Boolean(activeSessionId) && !hasPromptText
   const sendBlockedReason = pendingImageCount > 0
     ? DESKTOP_MESSAGES.FILES.WAIT_IMAGE_RESIZE
@@ -262,7 +354,10 @@ export function PromptBar() {
     }
     const el = editorRef.current
     const segments = el ? serializeEditor(el) : []
-    const composed = segmentsToSubmitPrompt(segments)
+    const composedEditor = segmentsToSubmitPrompt(segments)
+    const composed = [...pastedTextChips.map((chip) => chip.content.trim()), composedEditor]
+      .filter(Boolean)
+      .join("\n\n")
     const imagesToSend = pastedImagesRef.current
     if ((!composed && imagesToSend.length === 0) || isCreatingSessionRef.current) return
     if (sendBlockedReason || !catalogModel?.id || !Number.isInteger(catalogModel.id) || catalogModel.id < 1) {
@@ -286,14 +381,22 @@ export function PromptBar() {
 
     renderSegmentsToEditor([], "")
     setImagesDirect([])
-    updateSessionSettings(String(targetSessionId), { promptText: "", images: [], segments: [] })
+    setPastedTextChips([])
+    setIsEditorExpanded(false)
+    setIsEditorOverflowing(false)
+    updateSessionSettings(String(targetSessionId), {
+      promptText: "",
+      images: [],
+      segments: [],
+      pastedTextChips: [],
+    })
     setMentionRange(null)
     sendPrompt({
       sessionId: String(targetSessionId),
       prompt,
       model: selectedModel,
       modelId: catalogModel.id,
-      ...(catalogModel.capabilities.reasoning ? { reasoningEffort: selectedEffort.toLowerCase() } : {}),
+      ...(selectedEffort ? { reasoningEffort: selectedEffort.toLowerCase() } : {}),
       workspacePath: selectedFolder?.path,
       approvalMode,
       ...(imagesToSend.length > 0 ? { images: imagesToSend } : {}),
@@ -356,6 +459,41 @@ export function PromptBar() {
         {/* Keep the composer mounted so its draft and image state survive a dock. */}
         <div className={styles.composer} hidden={hasActiveDock}>
           <div className={`${styles.promptCard} ${isDraggingOver ? styles.promptCardDragOver : ""}`}>
+            {(isEditorOverflowing || isEditorExpanded) && (
+              <div className={styles.expandToggleWrap}>
+                <Tooltip content={isEditorExpanded ? "Collapse" : "Expand"} placement="bottom">
+                  <button
+                    type="button"
+                    className={styles.expandToggleBtn}
+                    aria-label={isEditorExpanded ? "Collapse editor" : "Expand editor"}
+                    onClick={() => setIsEditorExpanded((prev) => !prev)}
+                  >
+                    {isEditorExpanded ? (
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path
+                          d="M6.5 2.5v4h-4M9.5 13.5v-4h4M6.5 6.5 2.5 2.5M9.5 9.5l4 4"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : (
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path
+                          d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5 9.5 6.5M2.5 13.5l4-4"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    )}
+                  </button>
+                </Tooltip>
+              </div>
+            )}
+
             {activeQueue.length > 0 && activeSessionId && (
               <MessageQueueList
                 items={activeQueue}
@@ -383,9 +521,70 @@ export function PromptBar() {
               onRemove={(idx) => updatePastedImages((current) => current.filter((_, i) => i !== idx))}
             />
 
+            {pastedTextChips.length > 0 && (
+              <div className={styles.pastedChipsList}>
+                {pastedTextChips.map((chip) => (
+                  <div key={chip.id} className={styles.pastedTextChip}>
+                    <div className={styles.pastedChipIcon} aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                        <path
+                          d="M3 5V3.8A.8.8 0 0 1 3.8 3H5m6 0h1.2a.8.8 0 0 1 .8.8V5m0 6v1.2a.8.8 0 0 1-.8.8H11M5 13H3.8a.8.8 0 0 1-.8-.8V11M5.5 6.5h5M5.5 9.5h3.5"
+                          stroke="currentColor"
+                          strokeWidth="1.3"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </div>
+                    <div className={styles.pastedChipBody}>
+                      <div className={styles.pastedChipTitle} title={chip.title}>
+                        {chip.title}
+                      </div>
+                      <button
+                        type="button"
+                        className={styles.pastedChipAction}
+                        onClick={() => {
+                          updatePastedChips((prev) => prev.filter((item) => item.id !== chip.id))
+                          const el = editorRef.current
+                          if (!el) return
+                          const currentText = el.textContent ?? ""
+                          const nextNode = document.createTextNode(
+                            currentText.length > 0 ? `\n${chip.content}` : chip.content,
+                          )
+                          el.appendChild(nextNode)
+                          syncStoreFromEditor()
+                          setIsEditorExpanded(true)
+                          requestAnimationFrame(() => {
+                            placeCaretAtEnd(el)
+                            el.scrollTop = el.scrollHeight
+                            measureEditorOverflow()
+                          })
+                        }}
+                      >
+                        <span>Show in text field</span>
+                        <span aria-hidden="true">›</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.pastedChipRemove}
+                      aria-label={`Remove ${chip.title}`}
+                      title="Remove"
+                      onClick={() =>
+                        updatePastedChips((prev) => prev.filter((item) => item.id !== chip.id))
+                      }
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div
               ref={editorRef}
-              className={styles.promptEditor}
+              className={`${styles.promptEditor} ${
+                isEditorExpanded ? styles.promptEditorExpanded : ""
+              } ${isEditorOverflowing || isEditorExpanded ? styles.promptEditorWithExpand : ""}`}
               contentEditable
               suppressContentEditableWarning
               role="textbox"
@@ -511,7 +710,7 @@ export function PromptBar() {
         onDontWarnAgainChange={setDontWarnAgain}
         onCancel={() => setIsFullAccessModalOpen(false)}
         onConfirm={() => {
-          if (dontWarnAgain) setSkipFullAccessWarning(true)
+          if (dontWarnAgain && warningSessionKey) setSkipFullAccessWarning(warningSessionKey, true)
           setApprovalMode("full-access")
           syncActiveTargetSettings({ approvalMode: "full-access" })
           setIsFullAccessModalOpen(false)

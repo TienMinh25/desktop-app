@@ -88,6 +88,36 @@ export const DESKTOP_MESSAGES = {
     THEME_ENABLED: (theme: "light" | "dark") =>
       `${theme === "light" ? "Light" : "Dark"} mode enabled.`,
   },
+  UPDATER: {
+    DEFAULT_TOOLTIP: "Sign-in Sharepoint to update latest version",
+    CHECKING_TITLE: "Checking for updates",
+    CHECKING_SUBTITLE: "Looking for a newer version on SharePoint.",
+    CHECKING_STATUS: "Checking...",
+    AVAILABLE_TITLE: "Update available",
+    AVAILABLE_PROMPT: (next: string) =>
+      `Version v${next} is ready. Do you want to download and install it now?`,
+    AVAILABLE_TOAST: (version: string) =>
+      `New version v${version} is available. Click Update to install.`,
+    AVAILABLE_TOOLTIP: (version: string) => `Update available (v${version})`,
+    INSTALLING_TITLE: "Downloading update",
+    INSTALLING_SUBTITLE: "Don't close app until this process is finished.",
+    STARTING_DOWNLOAD: "Starting...",
+    DOWNLOADING_STATUS: (percent: number) => `Downloading... ${percent}%`,
+    READY_TITLE: "Update ready",
+    READY_SUBTITLE: "Download complete. Restart to apply the new version.",
+    READY_TOOLTIP: (version: string) => `Restart to update (v${version})`,
+    UP_TO_DATE_TITLE: "Up to date",
+    UP_TO_DATE_SUBTITLE: "You are running the latest version.",
+    UP_TO_DATE_STATUS: (version: string) =>
+      version ? `Latest (v${version})` : "Latest version",
+    FAILED_TITLE: "Update check failed",
+    FAILED_SUBTITLE: "Could not complete the update check.",
+    FAILED_DEFAULT: "Update failed",
+    BTN_LATER: "Later",
+    BTN_CLOSE: "Close",
+    BTN_UPDATE_NOW: "Update now",
+    BTN_RESTART_NOW: "Restart now",
+  },
 } as const
 
 /** Human-readable catalog displayed in the Debug Window -> Messages tab. */
@@ -469,5 +499,26 @@ export const DESKTOP_MESSAGE_CATALOG: ReadonlyArray<DesktopMessageDoc> = [
     text: DESKTOP_MESSAGES.GENERAL.THEME_ENABLED("light"),
     where: "NavRail.tsx",
     description: "Toast báo đã chuyển sang chế độ giao diện Light hoặc Dark.",
+  },
+  {
+    category: "Updater",
+    key: "UPDATER.AVAILABLE_TOAST",
+    text: DESKTOP_MESSAGES.UPDATER.AVAILABLE_TOAST("1.0.1"),
+    where: "NavRail.tsx",
+    description: "Toast thông báo có phiên bản mới trên SharePoint khi đã đăng nhập.",
+  },
+  {
+    category: "Updater",
+    key: "UPDATER.AVAILABLE_PROMPT",
+    text: DESKTOP_MESSAGES.UPDATER.AVAILABLE_PROMPT("1.0.1"),
+    where: "NavRail.tsx",
+    description: "Hỏi người dùng có muốn tải và cài đặt phiên bản mới hay không.",
+  },
+  {
+    category: "Updater",
+    key: "UPDATER.INSTALLING_SUBTITLE",
+    text: DESKTOP_MESSAGES.UPDATER.INSTALLING_SUBTITLE,
+    where: "NavRail.tsx",
+    description: "Lưu ý không đóng app trong lúc đang tải bản cập nhật.",
   },
 ] as const
