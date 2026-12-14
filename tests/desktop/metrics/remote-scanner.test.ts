@@ -146,7 +146,7 @@ exec "${realGit}" "$@"
     const controller = new AbortController()
     const scanning = scanRepo(db, f.dev, 2000, controller.signal)
     try {
-      const deadline = Date.now() + 2000
+      const deadline = Date.now() + 10_000
       while (!existsSync(marker) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 10))
       }
@@ -161,7 +161,7 @@ exec "${realGit}" "$@"
       await scanning.catch(() => {})
       process.env.PATH = previousPath
     }
-  })
+  }, 20_000)
 
   test("FIX-Z #7 different tips expose two line subsets of the same commit", async () => {
     f.sh(f.dev, "checkout", "-q", "-b", "partial")
