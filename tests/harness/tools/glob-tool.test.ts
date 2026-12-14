@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,6 +67,7 @@ it("rejects traversal glob patterns during preparation", async () => {
 it("searches an external directory only after its path is approved", async () => {
   const testContext = await createToolTestContext();
   const external = await mkdtemp(join(tmpdir(), "glob-external-"));
+  const canonicalExternal = realpathSync(external);
   try {
     await writeFile(join(external, "outside.ts"), "external");
     const registry = new ToolRegistry();
@@ -79,7 +81,7 @@ it("searches an external directory only after its path is approved", async () =>
     expect(result.output).toContain("outside.ts");
     expect(result.output).toContain(external);
     expect(testContext.permissionRequirements).toContainEqual(
-      expect.objectContaining({ tool: "glob", resource: external, outsideWorkspace: true }),
+      expect.objectContaining({ tool: "glob", resource: canonicalExternal, outsideWorkspace: true }),
     );
   } finally {
     await testContext.cleanup();

@@ -26,7 +26,12 @@ const TASK_PREFIX_REGEX = /^\[( |x|X)\]\s+(.*)$/
 
 function isTableSeparator(line: string): boolean {
   const trimmed = line.trim()
-  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*(:?-{2,}:?\s*\|?)?$/.test(trimmed)
+  return /^\|?(\s*:?-{1,}:?\s*\|)+\s*(:?-{1,}:?\s*\|?)?$/.test(trimmed)
+}
+
+function isTableStart(lines: readonly string[], index: number): boolean {
+  const current = lines[index]?.trim() ?? ""
+  return current.includes("|") && index + 1 < lines.length && isTableSeparator(lines[index + 1]!)
 }
 
 function splitTableRow(line: string): string[] {
@@ -124,6 +129,14 @@ export function isSafeMarkdownUrl(raw: string): boolean {
   }
 }
 
+export function isLocalFileLink(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed || /^(\s*#|javascript:|data:|vbscript:)/i.test(trimmed)) return false
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return true
+  if (/^file:\/\//i.test(trimmed)) return true
+  return !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed)
+}
+
 /** Parses Markdown text into typed block nodes (0-dependency, streaming-safe). */
 export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n")
@@ -178,7 +191,7 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
     }
 
     // Markdown table
-    if (trimmed.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]!)) {
+    if (isTableStart(lines, i)) {
       const headers = splitTableRow(line)
       const alignments = parseTableAlignments(lines[i + 1]!)
       i += 2
@@ -222,7 +235,8 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
         /^#{1,6}\s+/.test(curTrim) ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
         /^>\s?/.test(curTrim) ||
-        LIST_ITEM_REGEX.test(current)
+        LIST_ITEM_REGEX.test(current) ||
+        isTableStart(lines, i)
       ) {
         break
       }

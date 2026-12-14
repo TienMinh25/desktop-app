@@ -8,6 +8,7 @@ export {
   type DebugLogEntry,
   type DebugLogLevel,
 } from "./app/debug-log.store"
+export { useLayoutStore } from "./app/layout.store"
 export { useThemeStore, type Theme } from "./app/theme.store"
 export { useToastStore, toast, type ToastItem, type ToastType } from "./app/toast.store"
 
@@ -29,6 +30,10 @@ export {
 export {
   usePromptSettingsStore,
   MODEL_CATALOG_ERROR_MESSAGE,
+  getDefaultModelName,
   getPromptSendBlockedReason,
   type FolderItem,
+  type ProjectDraft,
+  type PromptSegment,
+  type SessionSettings,
 } from "./workspace/prompt-settings.store"

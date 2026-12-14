@@ -1,4 +1,5 @@
 import type { McpConnectorItem } from "../../../../../../../contracts/mcp-registry"
+import { ArrowLeftIcon, InfoNoticeIcon } from "../../../../../assets/icons"
 import styles from "../CustomizePanel.module.scss"
 import { ConnectorCard } from "./ConnectorCard"
 import { formatAddedDate } from "../../../../../utils/text"
@@ -28,15 +29,7 @@ export function ConnectorDetailView({
   return (
     <div className={styles.detailWrap}>
       <button type="button" className={styles.backLink} onClick={onBack}>
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-          <path
-            d="M12.5 8h-9M7 4.5L3.5 8 7 11.5"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <ArrowLeftIcon size={15} />
         <span>Connectors</span>
       </button>
 
@@ -84,15 +77,7 @@ export function ConnectorDetailView({
           </div>
 
           <div className={styles.trustNoticeBox}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.3" />
-              <path
-                d="M8 7.2v3.6M8 5.1h.01"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
+            <InfoNoticeIcon size={16} />
             <span>
               Only use connectors from developers you trust. C-Codex does not control which tools
               developers make available and cannot verify that they will work as intended or that

@@ -1,29 +1,24 @@
 import type {
+  ChatClientConfig,
+  ChatFinishReason,
   ChatModel,
   ChatStreamEvent,
-  ChatClientConfig,
-  ResponseInputItem,
   ResponseOutputItem,
   ResponsesRequest,
-  EasyInputMessage,
-  FunctionCallOutputItem,
 } from "./types"
 import type { BackendHttpClient } from "../../infrastructure/http/backend-http-client"
 import type { Response as HttpResponse } from "undici-types"
 import { logger } from "../../infrastructure/logging/logger"
+import { adaptRequestToWire, enforceRequestMediaLimits } from "./wire-adapter"
 import { RESPONSES_LIMITS } from "./responses-limits"
+import { extractSseLines } from "./sse-lines"
+import { assembleOutputItems, findPendingItem, type PendingOutputItem } from "./stream-assembler"
 
-const CHAT_STREAM_PATH = "api/v1/chat/responses"
+const CHAT_STREAM_PATH = "api/v2/chat/responses"
 
-interface ResponsesStreamEvent {
-  type: string
-  delta?: string
-  response?: {
-    output?: unknown
-    error?: { message?: string }
-    incomplete_details?: { reason?: string }
-  }
-  error?: { message?: string }
+interface SseFrame {
+  event: string
+  data: string
 }
 
 export class ChatClient implements ChatModel {
@@ -37,99 +32,225 @@ export class ChatClient implements ChatModel {
     signal?: AbortSignal,
   ): AsyncIterable<ChatStreamEvent> {
     const controller = new AbortController()
-    const forwardAbort = () => controller.abort(signal?.reason)
+    let activeReader: { cancel(reason?: unknown): Promise<void> } | null = null
+    const forwardAbort = () => {
+      controller.abort(signal?.reason)
+      if (activeReader) {
+        void activeReader.cancel(signal?.reason).catch(() => {})
+      }
+    }
     if (signal?.aborted) forwardAbort()
     else signal?.addEventListener("abort", forwardAbort, { once: true })
 
     try {
-      const body = { ...request, model: this.config.model }
-      enforceRequestMediaLimits(body.input)
-      const serializedBody = JSON.stringify(body)
+      const wireBody = adaptRequestToWire(request, this.config)
+      enforceRequestMediaLimits(wireBody.input)
+      const serializedBody = JSON.stringify(wireBody)
       const serializedBytes = Buffer.byteLength(serializedBody, "utf8")
       if (serializedBytes >= RESPONSES_LIMITS.serializedRequestBytes) {
-        throw new Error("Responses request exceeds the 400 MB serialized payload limit")
+        throw new Error("File is too large")
       }
 
       const startedAt = Date.now()
+      controller.signal.throwIfAborted()
       const response = await this.http.postSerialized(
         CHAT_STREAM_PATH,
         serializedBody,
-        {},
+        { Accept: "text/event-stream" },
         controller.signal,
       )
 
       if (!response.ok) {
-        const bodyPreview = await readResponsePreview(response, 8000).catch(() => "(response body unavailable)")
-        logger.apiError("POST", CHAT_STREAM_PATH, `Responses endpoint returned ${response.status}: ${bodyPreview}`, Date.now() - startedAt)
-        throw new Error(`Responses endpoint returned ${response.status}`)
+        const bodyPreview = await readResponsePreview(response, 8000).catch(() => null)
+        logger.apiError(
+          "POST",
+          CHAT_STREAM_PATH,
+          `Responses endpoint returned ${response.status}: ${bodyPreview ?? "(response body unavailable)"}`,
+          Date.now() - startedAt,
+        )
+        throw new Error(formatHttpError(response.status, bodyPreview))
       }
       if (!response.body) throw new Error("Responses endpoint returned an empty response body")
 
       const reader = response.body.getReader()
+      activeReader = reader
       const decoder = new TextDecoder()
       let pending = ""
+      let frameEvent: string | undefined
       let frameData: string[] = []
       let completed = false
 
+      const itemsByOutputIndex = new Map<number, PendingOutputItem>()
+      const outputIndexByItemId = new Map<string, number>()
+
       try {
         while (!completed) {
+          controller.signal.throwIfAborted()
           const { value, done } = await reader.read()
+          controller.signal.throwIfAborted()
           pending += decoder.decode(value, { stream: !done })
           const extracted = extractSseLines(pending, done)
           pending = extracted.remainder
-          const completedFrames: string[] = []
+          const completedFrames: SseFrame[] = []
 
           for (const { line } of extracted.lines) {
             if (line === "") {
-              if (frameData.length) completedFrames.push(frameData.join("\n"))
+              if (frameData.length > 0 || frameEvent !== undefined) {
+                completedFrames.push({ event: frameEvent ?? "", data: frameData.join("\n") })
+              }
+              frameEvent = undefined
               frameData = []
               continue
             }
 
-            if (!line.startsWith("data:")) continue
-            frameData.push(line.slice(5).replace(/^ /, ""))
+            if (line.startsWith(":")) continue
+            if (line.startsWith("event:")) {
+              frameEvent = line.slice(6).replace(/^ /, "")
+              continue
+            }
+            if (line.startsWith("data:")) {
+              frameData.push(line.slice(5).replace(/^ /, ""))
+            }
           }
 
-          if (done && frameData.length) {
-            completedFrames.push(frameData.join("\n"))
+          if (done && (frameData.length > 0 || frameEvent !== undefined)) {
+            completedFrames.push({ event: frameEvent ?? "", data: frameData.join("\n") })
+            frameEvent = undefined
             frameData = []
           }
 
-          for (const frameDataText of completedFrames) {
-            const data = frameDataText.trim()
-            if (!data) continue
-            if (data === "[DONE]") {
+          for (const frame of completedFrames) {
+            const dataText = frame.data.trim()
+            if (!dataText) {
+              if (frame.event) {
+                throw new Error(`Invalid Responses stream event: empty payload for ${frame.event}`)
+              }
+              continue
+            }
+            if (dataText === "[DONE]") {
               throw new Error("Responses stream ended before response.completed")
             }
 
-            const event = parseResponsesEvent(data)
-            if (event.type === "response.output_text.delta") {
-              if (typeof event.delta !== "string") throw new Error("Responses text delta is missing its text")
-              yield { type: "text.delta", text: event.delta }
-            } else if (event.type === "response.completed") {
-              const output = event.response?.output
-              if (!Array.isArray(output) || !output.every(isResponseOutputItem)) {
-                throw new Error("Responses completed event has an invalid output array")
-              }
-              yield { type: "response.output-items", items: output }
-              completed = true
-              break
-            } else if (event.type === "response.failed") {
-              throw new Error(event.response?.error?.message ?? "Responses generation failed")
-            } else if (event.type === "response.incomplete") {
-              const reason = event.response?.incomplete_details?.reason
-              throw new Error(`Responses generation was incomplete${reason ? `: ${reason}` : ""}`)
-            } else if (event.type === "error") {
-              throw new Error(event.error?.message ?? "Responses streaming failed")
+            const payload = parseEventPayload(dataText)
+            if (!frame.event) {
+              throw new Error("Invalid Responses stream event: missing event name")
             }
+
+            switch (frame.event) {
+              case "response.created":
+                break
+
+              case "response.output_item.added": {
+                const outputIndex = requireInteger(payload.output_index, "response.output_item.added.output_index")
+                const item = payload.item
+                if (!isRecord(item) || typeof item.type !== "string" || typeof item.id !== "string") {
+                  throw new Error("Invalid response.output_item.added item shape")
+                }
+                let entry: PendingOutputItem
+                if (item.type === "message") {
+                  entry = { kind: "message", id: item.id, textByContentIndex: new Map() }
+                } else if (item.type === "function_call") {
+                  if (typeof item.call_id !== "string" || typeof item.name !== "string") {
+                    throw new Error("Invalid function_call item in response.output_item.added")
+                  }
+                  entry = { kind: "function_call", id: item.id, callId: item.call_id, name: item.name, argumentsText: "" }
+                } else if (item.type === "reasoning") {
+                  entry = { kind: "reasoning", id: item.id }
+                } else {
+                  entry = { kind: "other", id: item.id, raw: item as ResponseOutputItem }
+                }
+                itemsByOutputIndex.set(outputIndex, entry)
+                outputIndexByItemId.set(item.id, outputIndex)
+                break
+              }
+
+              case "response.output_text.delta": {
+                const delta = readOptionalDelta(payload.delta, "response.output_text.delta")
+                const contentIndex = readOptionalInteger(payload.content_index, 0, "response.output_text.delta.content_index")
+                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, frame.event)
+                if (entry.kind === "message") {
+                  entry.textByContentIndex.set(contentIndex, (entry.textByContentIndex.get(contentIndex) ?? "") + delta)
+                }
+                if (delta.length > 0) {
+                  yield { type: "response.output_text.delta", delta }
+                }
+                break
+              }
+
+              // Reasoning text is display-only; replay uses the item from response.output_item.done.
+              case "response.reasoning_text.delta":
+              case "response.reasoning_summary_text.delta": {
+                const delta = readOptionalDelta(payload.delta, frame.event)
+                if (delta.length > 0) {
+                  yield { type: frame.event as "response.reasoning_text.delta" | "response.reasoning_summary_text.delta", delta }
+                }
+                break
+              }
+
+              case "response.function_call_arguments.delta": {
+                const delta = readOptionalDelta(payload.delta, "response.function_call_arguments.delta")
+                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, frame.event)
+                if (entry.kind === "function_call") {
+                  entry.argumentsText += delta
+                }
+                break
+              }
+
+              case "response.output_item.done": {
+                const outputIndex = requireInteger(payload.output_index, "response.output_item.done.output_index")
+                if (isRecord(payload.item) && payload.item.type === "reasoning") {
+                  if (typeof payload.item.id !== "string" || !isRecord(payload.item.reasoning)) {
+                    throw new Error("Invalid reasoning item in response.output_item.done")
+                  }
+                  itemsByOutputIndex.set(outputIndex, { kind: "reasoning", id: payload.item.id, doneItem: payload.item as ResponseOutputItem })
+                  outputIndexByItemId.set(payload.item.id, outputIndex)
+                  break
+                }
+
+                const entry = findPendingItem(itemsByOutputIndex, outputIndexByItemId, payload.item_id, frame.event)
+                if (entry.kind === "reasoning" && !entry.doneItem) {
+                  throw new Error("Completed reasoning item is missing its replay payload")
+                }
+                break
+              }
+
+              case "response.completed": {
+                const finishReason = payload.finish_reason
+                if (finishReason !== "stop" && finishReason !== "tool_calls") {
+                  throw new Error("Responses completed event has an invalid finish_reason")
+                }
+                yield {
+                  type: "response.completed",
+                  finish_reason: finishReason as ChatFinishReason,
+                  output: assembleOutputItems(itemsByOutputIndex),
+                }
+                completed = true
+                break
+              }
+
+              case "response.failed": {
+                const errorMessage =
+                  isRecord(payload.error) && typeof payload.error.message === "string" && payload.error.message.length > 0
+                    ? payload.error.message
+                    : "Responses generation failed"
+                throw new Error(errorMessage)
+              }
+
+              default:
+                break
+            }
+
+            if (completed) break
           }
 
-          if (done && !completed) throw new Error("Responses stream ended before response.completed")
+          if (done && !completed) {
+            throw new Error("Responses stream ended before response.completed")
+          }
         }
       } finally {
+        activeReader = null
         await reader.cancel().catch(() => {})
       }
-      yield { type: "stream.finished" }
     } finally {
       signal?.removeEventListener("abort", forwardAbort)
     }
@@ -140,101 +261,89 @@ export class ChatClient implements ChatModel {
   }
 }
 
-function enforceRequestMediaLimits(input: ResponseInputItem[]) {
-  let inputFileBytes = 0
-  let inputImagePayloadBytes = 0
-
-  for (const item of input) {
-    const content = getContent(item)
-    if (!content) continue
-    for (const part of content) {
-      if (part.type === "input_file") {
-        if (typeof part.file_data !== "string") throw new Error("input_file.file_data must be a Base64 data URL")
-        const sourceBytes = getDataUrlDecodedBytes(part.file_data)
-        if (sourceBytes >= RESPONSES_LIMITS.inputFileBytes) {
-          throw new Error("Each input_file must be smaller than 40 MB")
-        }
-        inputFileBytes += sourceBytes
-      } else if (part.type === "input_image" && typeof part.image_url === "string" && part.image_url.startsWith("data:")) {
-        inputImagePayloadBytes += Buffer.byteLength(part.image_url, "utf8")
-      }
-    }
-  }
-
-  if (inputFileBytes >= RESPONSES_LIMITS.inputFilesPerRequestBytes) {
-    throw new Error("The combined input_file content in this Responses request must be smaller than 40 MB")
-  }
-  if (inputImagePayloadBytes >= RESPONSES_LIMITS.inputImagesPerRequestBytes) {
-    throw new Error("The combined serialized input_image payload in this Responses request must be smaller than 400 MB")
-  }
-}
-
-function getContent(item: ResponseInputItem): Array<{ type: string; [key: string]: unknown }> | undefined {
-  if (item.type === "function_call_output") {
-    const output = (item as FunctionCallOutputItem).output
-    return Array.isArray(output) ? output.filter(isRecord) as unknown as Array<{ type: string; [key: string]: unknown }> : undefined
-  }
-  if ("content" in item) {
-    const content = (item as EasyInputMessage).content
-    return Array.isArray(content) ? content.filter(isRecord) as unknown as Array<{ type: string; [key: string]: unknown }> : undefined
-  }
-  return undefined
-}
-
-function getDataUrlDecodedBytes(value: string): number {
-  const comma = value.indexOf(",")
-  if (comma < 0 || !value.slice(0, comma).endsWith(";base64")) {
-    throw new Error("input_file.file_data must be a Base64 data URL")
-  }
-  const encoded = value.slice(comma + 1)
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || encoded.length % 4 !== 0) {
-    throw new Error("input_file.file_data contains invalid Base64 data")
-  }
-  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0
-  return (encoded.length / 4) * 3 - padding
-}
-
-function parseResponsesEvent(data: string): ResponsesStreamEvent {
+function parseEventPayload(data: string): Record<string, unknown> {
   let value: unknown
-  try { value = JSON.parse(data) }
-  catch (error) { throw new Error(`Invalid Responses stream event: ${error instanceof Error ? error.message : String(error)}`) }
-  if (!isRecord(value) || typeof value.type !== "string") throw new Error("Invalid Responses stream event shape")
-  return value as unknown as ResponsesStreamEvent
+  try {
+    value = JSON.parse(data)
+  } catch (error) {
+    throw new Error(`Invalid Responses stream event: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (!isRecord(value)) {
+    throw new Error("Invalid Responses stream event shape")
+  }
+  return value
 }
 
-function extractSseLines(value: string, flush: boolean): {
-  lines: Array<{ line: string; delimiterBytes: number }>
-  remainder: string
-} {
-  const lines: Array<{ line: string; delimiterBytes: number }> = []
-  let lineStart = 0
-  let position = 0
+const CREDIT_LIMIT_EXCEEDED_MESSAGE =
+  "Credit limit exceeded: The project you are using has run out of budget, and chat access has been disabled. Please contact your Project Manager for further assistance."
 
-  while (position < value.length) {
-    const character = value[position]
-    if (character !== "\r" && character !== "\n") {
-      position += 1
-      continue
-    }
-    if (character === "\r" && position === value.length - 1 && !flush) break
+function formatHttpError(status: number, bodyPreview: string | null): string {
+  if (status === 402) return CREDIT_LIMIT_EXCEEDED_MESSAGE
+  if (status === 413) return "File is too large"
+  if (!bodyPreview) return `Responses endpoint returned ${status}`
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(bodyPreview)
+  } catch {
+    return `Responses endpoint returned ${status}`
+  }
+  if (!isRecord(parsed)) return `Responses endpoint returned ${status}`
 
-    const isCrLf = character === "\r" && value[position + 1] === "\n"
-    const delimiterCharacters = isCrLf ? 2 : 1
-    lines.push({ line: value.slice(lineStart, position), delimiterBytes: delimiterCharacters })
-    position += delimiterCharacters
-    lineStart = position
+  const code =
+    isRecord(parsed.metadata) && typeof parsed.metadata.code === "string" && parsed.metadata.code.trim().length > 0
+      ? parsed.metadata.code.trim()
+      : null
+
+  let errorText: string | null = null
+  if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
+    errorText = parsed.error.trim()
+  } else if (Array.isArray(parsed.error)) {
+    const messages = parsed.error
+      .filter(isRecord)
+      .map((entry) => {
+        const message = typeof entry.message === "string" ? entry.message.trim() : ""
+        if (!message) return ""
+        const field = typeof entry.field === "string" ? entry.field.trim() : ""
+        return field ? `${field}: ${message}` : message
+      })
+      .filter((text) => text.length > 0)
+    if (messages.length > 0) errorText = messages.join("; ")
   }
 
-  let remainder = value.slice(lineStart)
-  if (flush && remainder) {
-    lines.push({ line: remainder, delimiterBytes: 0 })
-    remainder = ""
+  if (
+    code === "CREDIT_LIMIT_EXCEEDED" ||
+    (errorText && /credit limit|out of budget|insufficient.*(credit|budget)/i.test(errorText))
+  ) {
+    return CREDIT_LIMIT_EXCEEDED_MESSAGE
   }
-  return { lines, remainder }
+  if (errorText && /too large|payload.*limit|exceeds.*size/i.test(errorText)) {
+    return "File is too large"
+  }
+
+  if (code && errorText) return `Responses endpoint returned ${status} (code ${code}): ${errorText}`
+  if (code) return `Responses endpoint returned ${status} (code ${code})`
+  if (errorText) return `Responses endpoint returned ${status}: ${errorText}`
+  return `Responses endpoint returned ${status}`
 }
 
-function isResponseOutputItem(value: unknown): value is ResponseOutputItem {
-  return isRecord(value) && typeof value.type === "string"
+function requireInteger(value: unknown, fieldName: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new Error(`Invalid integer for ${fieldName}`)
+  }
+  return value
+}
+
+function readOptionalInteger(value: unknown, fallback: number, fieldName: string): number {
+  if (value === undefined) return fallback
+  return requireInteger(value, fieldName)
+}
+
+function readOptionalDelta(value: unknown, eventName: string): string {
+  if (value === undefined) return ""
+  if (typeof value !== "string") {
+    throw new Error(`${eventName} has an invalid delta`)
+  }
+  return value
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -243,7 +352,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 async function readResponsePreview(response: HttpResponse, limit: number): Promise<string> {
   if (!response.body) return "(empty response body)"
-  const reader = response.body.getReader(), decoder = new TextDecoder()
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
   let output = ""
   try {
     while (output.length < limit) {

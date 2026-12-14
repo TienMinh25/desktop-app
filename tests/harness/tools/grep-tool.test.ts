@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,7 +106,7 @@ it("requires workspace approval before expanding a truncated sensitive-file pref
     const args = { pattern: "needle" };
     const prepared = await grepTool.prepare!(args, testContext.context);
     expect(prepared.permissionRequests).toContainEqual(
-      expect.objectContaining({ sensitive: true, resource: workspace }),
+      expect.objectContaining({ sensitive: true, resource: realpathSync(workspace) }),
     );
     await grepTool.execute(args, testContext.context, prepared.data);
     expect(searchedPaths).toBeUndefined();
@@ -133,6 +134,7 @@ it("flags credential directories in search results for an additional permission 
 it("searches an external directory with permission and identifies the search root", async () => {
   const testContext = await createToolTestContext();
   const external = await mkdtemp(join(tmpdir(), "grep-external-"));
+  const canonicalExternal = realpathSync(external);
   try {
     await writeFile(join(external, "outside.ts"), "needle external");
     const registry = new ToolRegistry();
@@ -146,7 +148,7 @@ it("searches an external directory with permission and identifies the search roo
     expect(result.output).toContain("outside.ts:1: needle external");
     expect(result.output).toContain(external);
     expect(testContext.permissionRequirements).toContainEqual(
-      expect.objectContaining({ tool: "grep", resource: external, outsideWorkspace: true }),
+      expect.objectContaining({ tool: "grep", resource: canonicalExternal, outsideWorkspace: true }),
     );
   } finally {
     await testContext.cleanup();

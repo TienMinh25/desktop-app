@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import type { ActiveTerm } from "../../../../../contracts/consents"
+import { ArrowDownIcon } from "../../../assets/icons"
 import { APP_CONFIG } from "../../../constants"
 import { useModalFocusLock } from "../../../hooks/useModalFocusLock"
 import styles from "./TermsModal.module.scss"
@@ -66,15 +67,7 @@ export function TermsModal({
           <div
             className={`${styles.scrollHint} ${hasScrolledToBottom ? styles.scrollReady : ""}`}
           >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M8 3v10M4 9l4 4 4-4"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <ArrowDownIcon size={13} />
             <span>
               {hasScrolledToBottom
                 ? "Terms read. You can now agree to continue."

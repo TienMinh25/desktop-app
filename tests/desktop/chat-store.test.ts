@@ -3,7 +3,7 @@ import type { HarnessCommand } from "../../src/contracts/commands"
 import type { HarnessEvent } from "../../src/contracts/events"
 import type { SessionRow } from "../../src/contracts/projects"
 import type { SessionHistoryTurn } from "../../src/contracts/session-history"
-import { QC_MOCK_SESSION_ID, resolveHistoryTurns, useChatStore } from "../../src/desktop/renderer/stores/workspace/chat.store"
+import { resolveHistoryTurns, useChatStore } from "../../src/desktop/renderer/stores/workspace/chat.store"
 import { useProjectStore } from "../../src/desktop/renderer/stores/workspace/project.store"
 import { useToastStore } from "../../src/desktop/renderer/stores/app/toast.store"
 
@@ -508,7 +508,7 @@ it("drains edited renderer prompts after cancellation, completion and failure", 
     useToastStore.getState().actions.dismissToast()
     emit({ ...first, type: "chat.started" })
     for (const prompt of ["second", "third", "fourth", "discard"]) {
-      actions.sendPrompt({ sessionId: "s1", prompt, model: "model", approvalMode: "manual" })
+      actions.sendPrompt({ sessionId: "s1", prompt, model: "model", modelId: 1, approvalMode: "manual" })
     }
     const [second, third, fourth, discard] = store().queuedPrompts.s1!
     actions.editQueuedPrompt("s1", third!.requestId, "edited")
@@ -527,38 +527,6 @@ it("drains edited renderer prompts after cancellation, completion and failure", 
     emit({ ...second!, sessionId: "s1", type: "chat.failed", message: "offline" })
     expect(commands[3]).toMatchObject({ type: "chat.submit", requestId: fourth!.requestId })
     expect(commands).toHaveLength(4)
-  })
-})
-
-it("keeps QC history, queue, answers and session edits in the renderer", async () => {
-  const calls: string[] = []
-  const desktop = Object.fromEntries(
-    ["listSessionHistory", "sendHarnessCommand", "respondToQuestion", "respondToPermission",
-      "createSession", "renameSession", "deleteSession"].map((name) => [name, () => { calls.push(name) }]),
-  )
-  await withDesktopMock(desktop, async () => {
-    const id = QC_MOCK_SESSION_ID
-    const actions = useChatStore.getState().actions
-    const projects = useProjectStore.getState().actions
-    useProjectStore.setState({
-      assignedProjects: [{ id: "p1", key: "P1", name: "Project 1" }],
-      sessions: [{ id, projectId: "p1", title: "QC", hasHistory: true, updatedAt: 0 }],
-    })
-    actions.initQcMockSession()
-    projects.selectSession(id)
-    await actions.loadHistory(id)
-    const mock = useChatStore.getState().turns[id]!
-    actions.respondToQuestion(id, mock.requestId, mock.question!.id, "Skip")
-    actions.respondToPermission(id, mock.requestId, "permission", "deny")
-    actions.sendPrompt({ sessionId: id, prompt: "qc", model: "model", approvalMode: "manual" })
-    const queued = useChatStore.getState().queuedPrompts[id]!.at(-1)!
-    actions.sendQueuedPromptNow(id, queued.requestId)
-    actions.stopGeneration(id)
-    await projects.renameSession(id, "renamed QC")
-    expect(useProjectStore.getState().sessions[0]?.title).toBe("renamed QC")
-    expect(await projects.deleteSession(id)).toBe(true)
-    actions.clearSessionRuntime(id)
-    expect(calls).toEqual([])
   })
 })
 
@@ -581,5 +549,17 @@ it("shows a harness-queued prompt that fails before starting after the previous 
     expect(store().queuedPrompts.s1).toEqual([])
     expect(store().turns.s1).toMatchObject({ ...second, isStreaming: false, error: "Could not start turn." })
     expect(store().pendingHistoryTurns.s1).toMatchObject([{ ...first, isStreaming: false }])
+  })
+})
+
+
+it("forwards model ID and reasoning effort and blocks a missing ID", async () => {
+  const commands: HarnessCommand[] = []
+  await withDesktopMock({ sendHarnessCommand(command: HarnessCommand) { commands.push(command) } }, () => {
+    const send = useChatStore.getState().actions.sendPrompt
+    send({ sessionId: "s1", prompt: "hello", model: "model", modelId: 42, reasoningEffort: "high", approvalMode: "manual" })
+    expect(commands[0]).toMatchObject({ type: "chat.submit", modelId: 42, reasoningEffort: "high" })
+    send({ sessionId: "s2", prompt: "hello", model: "model", modelId: 0, approvalMode: "manual" })
+    expect(commands).toHaveLength(1)
   })
 })

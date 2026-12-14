@@ -147,6 +147,7 @@ test("fetchModelCatalog flattens, filters disabled items, and sorts by provider 
   const { http, seen } = backend(validCatalogPayload())
   expect(await fetchModelCatalog(http)).toEqual([
     {
+      id: 101, capabilities: { attachment: true, reasoning: true, temperature: true, tool_call: true },
       modelName: "claude-sonnet",
       providerKey: "anthropic-main",
       protocol: "anthropic",
@@ -154,6 +155,7 @@ test("fetchModelCatalog flattens, filters disabled items, and sorts by provider 
       maxOutput: 16384,
     },
     {
+      id: 201, capabilities: { attachment: true, reasoning: true, temperature: false, tool_call: true },
       modelName: "gpt-5",
       providerKey: "openai-main",
       protocol: "openai-compatible",
@@ -161,6 +163,7 @@ test("fetchModelCatalog flattens, filters disabled items, and sorts by provider 
       maxOutput: 32768,
     },
     {
+      id: 202, capabilities: { attachment: false, reasoning: true, temperature: true, tool_call: true, extra_cap: 1 },
       modelName: "gpt-5-mini",
       providerKey: "openai-main",
       protocol: "openai-compatible",

@@ -60,7 +60,7 @@ test("renders stored turns in order, followed by unsettled history and the live 
   }
 })
 
-test("the live question offers keyboard-selectable choices, a custom answer, and Skip", () => {
+test("the live question is not rendered inside the message stream", () => {
   const html = renderToStaticMarkup(<ConversationStream
     historyTurns={[]}
     liveTurn={{
@@ -71,12 +71,9 @@ test("the live question offers keyboard-selectable choices, a custom answer, and
     onPermissionDecision={() => {}}
     onQuestionAnswer={() => {}}
   />)
-  expect(html).toContain('<fieldset aria-label="Choose a strategy">')
-  expect(html).toContain('type="radio"')
-  expect(html).toContain("Keep it on the server.")
-  expect(html).toContain('aria-label="Your answer"')
-  expect(html).toContain("Skip for now")
-  expect(html).toContain('disabled="">Continue with selection')
+  expect(html).not.toContain("Choose a strategy")
+  expect(html).not.toContain("Keep it on the server.")
+  expect(html).not.toContain('aria-label="Your answer"')
 })
 
 test("the path button opens its exact path and shows why it could not, until a successful retry", async () => {

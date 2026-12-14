@@ -1,0 +1,4 @@
+export const TOOL_DETAIL_CONFIG = {
+  MAX_DETAIL_LENGTH: 140,
+  MAX_OUTPUT_PREVIEW_LENGTH: 220,
+} as const

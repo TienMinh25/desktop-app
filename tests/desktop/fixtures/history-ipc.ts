@@ -82,7 +82,7 @@ try {
   await import("../../../src/desktop/preload/index");
   appReady.resolve();
   const serve = await mediaReady.promise;
-  const db = new Database(join(directory, ".ccodex", "ccodex.db"));
+  const db = new Database(join(directory, ".ccodex", "db", "ccodex.db"));
   db.exec(`INSERT INTO projects (id, key, name, is_assigned, fetched_at) VALUES ('p', 'P', 'Project', 1, 1);
     INSERT INTO sessions (id, project_id, directory, title, created_at, updated_at) VALUES ('s', 'p', '/', 'Chat', 1, 1);
     INSERT INTO messages (session_id, seq, role, updated_at, parts_json) VALUES ('s', 1, 'user', 1, '{"v":1,"parts":[{"type":"text","text":"old prompt"}]}')`);

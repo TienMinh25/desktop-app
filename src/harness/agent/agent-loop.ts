@@ -5,6 +5,7 @@ import type {
   ResponseInputItem,
   ResponseOutputItem,
 } from "../../domain/chat/types"
+import { formatToolDetailFromArgs, formatToolOutputPreview } from "../../desktop/utils/tool-detail"
 import type { BuildRequest, PersistBatch } from "../context/types"
 import { ToolRegistry, type ToolContext } from "./tool-registry"
 
@@ -17,8 +18,8 @@ export interface AgentLoopInput {
   context: ToolContext
   signal?: AbortSignal
   onTextDelta(text: string): void
-  onToolStarted?(toolCallId: string, toolName: string): void
-  onToolCompleted?(toolCallId: string, toolName: string): void
+  onToolStarted?(toolCallId: string, toolName: string, detail?: string): void
+  onToolCompleted?(toolCallId: string, toolName: string, output?: string): void
   onToolFailed?(toolCallId: string, toolName: string, message: string): void
 }
 
@@ -42,22 +43,27 @@ export class AgentLoop {
       const advertisedTools = new Set((request.tools ?? []).map((tool) => tool.name))
 
       let outputItems: ResponseOutputItem[] | undefined
+      let finishReason: "stop" | "tool_calls" | undefined
       for await (const event of model.stream(request, input.signal)) {
-        if (event.type === "text.delta") {
-          assistantText += event.text
-          input.onTextDelta(event.text)
-        } else if (event.type === "response.output-items") {
-          outputItems = event.items
+        if (event.type === "response.output_text.delta") {
+          assistantText += event.delta
+          input.onTextDelta(event.delta)
+        } else if (event.type === "response.completed") {
+          outputItems = event.output
+          finishReason = event.finish_reason
         }
       }
 
       input.signal?.throwIfAborted()
       if (!outputItems) {
-        throw new Error("Model stream ended without response.output-items")
+        throw new Error("Model stream ended without response.completed")
       }
 
       rejectLocalOnlyItems(outputItems)
       const calls = extractFunctionCalls(outputItems)
+      if ((finishReason === "tool_calls") !== (calls.length > 0)) {
+        throw new Error("Model finish reason does not match its function calls")
+      }
       if (calls.length === 0) {
         return { finalBatch: outputItems, assistantText }
       }
@@ -69,7 +75,7 @@ export class AgentLoop {
 
       for (const call of calls) {
         input.signal?.throwIfAborted()
-        input.onToolStarted?.(call.call_id, call.name)
+        input.onToolStarted?.(call.call_id, call.name, formatToolDetailFromArgs(call.name, call.arguments))
         let output: FunctionCallOutputItem
         let toolError: string | undefined
         try {
@@ -82,7 +88,7 @@ export class AgentLoop {
         }
         await input.persistBatch([output])
         steps.push(output)
-        if (toolError === undefined) input.onToolCompleted?.(call.call_id, call.name)
+        if (toolError === undefined) input.onToolCompleted?.(call.call_id, call.name, formatToolOutputPreview(output.output))
         else input.onToolFailed?.(call.call_id, call.name, toolError)
       }
     }

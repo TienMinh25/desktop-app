@@ -4,6 +4,8 @@ export interface SessionHistoryToolCall {
   callId: string
   name: string
   status: "done" | "error" | "pending"
+  detail?: string
+  output?: string
 }
 
 export interface SessionHistoryMedia {
@@ -23,6 +25,7 @@ export interface SessionHistoryTurn {
   state: SessionHistoryTurnState | null
   workspacePath: string | null
   prompt: string
+  userMedia?: SessionHistoryMedia[]
   assistantText: string
   toolCalls: SessionHistoryToolCall[]
   media: SessionHistoryMedia[]

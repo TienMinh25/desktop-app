@@ -1,14 +1,16 @@
 import type { ProjectsListResult, RemovedProject, SessionRow } from "../../../../contracts/projects"
+import { DESKTOP_MESSAGES } from "../../constants"
 import { formatGeneralErrorMessage } from "../../utils/error-message"
 import { toast } from "../app/toast.store"
 import { createAppStore } from "../create-store"
-import { QC_MOCK_SESSION_ID, useChatStore } from "./chat.store"
+import { useChatStore } from "./chat.store"
 import { usePromptSettingsStore } from "./prompt-settings.store"
 
 const PROJECT_ACTIONS = {
   LOADED: "projects/loaded",
   LOAD_FAILED: "projects/loadFailed",
   CREATE_CHAT: "projects/createChat",
+  CLEAR_PROMPT_FOCUS: "projects/clearPromptFocus",
   SELECT_SESSION: "projects/selectSession",
   TOGGLE_EXPAND: "projects/toggleExpand",
   RENAME_SESSION: "projects/renameSession",
@@ -52,6 +54,7 @@ interface ProjectStoreState {
   sessions: ChatSession[]
   activeSessionId: string | null
   expandedProjects: Record<string, boolean>
+  shouldFocusPrompt: boolean
   // Projects the user was just removed from, waiting for the notice to be dismissed
   removedProjects: RemovedProject[]
 
@@ -60,7 +63,8 @@ interface ProjectStoreState {
     selectProject: (projectId: string) => void
     toggleExpandProject: (projectId: string) => void
     selectSession: (sessionId: string) => void
-    createNewChat: (projectId?: string | null) => void
+    createNewChat: (projectId?: string | null, options?: { focusPrompt?: boolean }) => void
+    clearPromptFocus: () => void
     createSessionForPrompt: (projectId: string, prompt: string) => Promise<string | null>
     renameSession: (sessionId: string, title: string) => Promise<void>
     deleteSession: (sessionId: string) => Promise<boolean>
@@ -77,6 +81,7 @@ const INITIAL_PROJECT_STATE = {
   sessions: [] as ChatSession[],
   activeSessionId: null as string | null,
   expandedProjects: {} as Record<string, boolean>,
+  shouldFocusPrompt: false,
   removedProjects: [] as RemovedProject[],
 }
 
@@ -85,7 +90,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
     get().assignedProjects.some((project) => project.id === projectId)
 
   const syncSessionHistory = (sessionId: string | null) => {
-    void useChatStore.getState().actions.loadHistory(sessionId === QC_MOCK_SESSION_ID ? null : sessionId)
+    void useChatStore.getState().actions.loadHistory(sessionId)
   }
 
   return {
@@ -107,16 +112,6 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
         const firstProjectId = active[0]?.id ?? null
 
         const previousSessionId = get().activeSessionId
-        if (firstProjectId) {
-          loaded.push({
-            id: QC_MOCK_SESSION_ID,
-            projectId: firstProjectId,
-            title: "[QC Mock] Queue, Stop & Question UI",
-            hasHistory: true,
-            updatedAt: 0,
-          })
-          useChatStore.getState().actions.initQcMockSession()
-        }
 
         set(
           (state) => {
@@ -128,7 +123,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
             const nextActiveSessionId =
               state.activeSessionId && loaded.some((s) => s.id === state.activeSessionId && s.projectId === nextSelectedProjectId)
                 ? state.activeSessionId
-                : (loaded.find((s) => s.projectId === nextSelectedProjectId && s.id !== QC_MOCK_SESSION_ID)?.id ?? null)
+                : (loaded.find((s) => s.projectId === nextSelectedProjectId)?.id ?? null)
 
             return {
               loadError: error,
@@ -146,9 +141,15 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
           PROJECT_ACTIONS.LOADED,
         )
         const selected = get().activeSessionId
+        const selectedProj = get().selectedProjectId
         if (selected !== previousSessionId ||
-          (selected && selected !== QC_MOCK_SESSION_ID && useChatStore.getState().history[selected] === undefined)) {
+          (selected && useChatStore.getState().history[selected] === undefined)) {
           syncSessionHistory(selected)
+          if (selected) {
+            usePromptSettingsStore.getState().actions.loadSessionSettings(selected)
+          } else if (selectedProj) {
+            usePromptSettingsStore.getState().actions.openProjectDraft(selectedProj)
+          }
         }
       }
 
@@ -156,7 +157,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
         if (cancelled) return
         set(
           {
-            loadError: formatGeneralErrorMessage(cause, "Failed to load projects"),
+            loadError: formatGeneralErrorMessage(cause, DESKTOP_MESSAGES.PROJECTS.LOAD_FAILED),
             isLoaded: true,
           },
           false,
@@ -166,6 +167,9 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
 
       const unsubscribe = window.desktop.subscribeProjectsChanged((result) => {
         if (result.removedProjects.length > 0) {
+          for (const removed of result.removedProjects) {
+            usePromptSettingsStore.getState().actions.clearProjectDraft(removed.id)
+          }
           set(
             (state) => ({ removedProjects: [...state.removedProjects, ...result.removedProjects] }),
             false,
@@ -182,21 +186,31 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
       }
     },
 
-    createNewChat: (projectId = get().selectedProjectId) => {
+    createNewChat: (projectId = get().selectedProjectId, options?: { focusPrompt?: boolean }) => {
       if (!projectId || !isAssigned(projectId)) return
-      usePromptSettingsStore.getState().actions.clearSelectedFolder()
+      usePromptSettingsStore.getState().actions.openProjectDraft(projectId)
       set(
-        { selectedProjectId: projectId, activeSessionId: null },
+        {
+          selectedProjectId: projectId,
+          activeSessionId: null,
+          shouldFocusPrompt: Boolean(options?.focusPrompt),
+        },
         false,
         PROJECT_ACTIONS.CREATE_CHAT,
       )
       syncSessionHistory(null)
     },
 
+    clearPromptFocus: () => {
+      if (get().shouldFocusPrompt) {
+        set({ shouldFocusPrompt: false }, false, PROJECT_ACTIONS.CLEAR_PROMPT_FOCUS)
+      }
+    },
+
     createSessionForPrompt: async (projectId, prompt) => {
       if (!projectId || !isAssigned(projectId)) return null
       const previousSessionId = get().activeSessionId
-      const count = get().sessions.filter((s) => s.projectId === projectId && s.id !== QC_MOCK_SESSION_ID).length
+      const count = get().sessions.filter((s) => s.projectId === projectId).length
       const title = prompt.trim().replace(/\s+/g, " ").slice(0, 120) || `New chat #${count + 1}`
       try {
         const row = await window.desktop.createSession(projectId, title)
@@ -214,7 +228,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
         if (get().activeSessionId === row.id) syncSessionHistory(row.id)
         return row.id
       } catch (cause) {
-        toast.error(`Could not create chat: ${formatGeneralErrorMessage(cause)}`)
+        toast.error(DESKTOP_MESSAGES.PROJECTS.CREATE_CHAT_FAILED(formatGeneralErrorMessage(cause)))
         return null
       }
     },
@@ -222,7 +236,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
     selectProject: (projectId) => {
       if (!isAssigned(projectId)) return
       const scoped = get()
-        .sessions.filter((s) => s.projectId === projectId && s.id !== QC_MOCK_SESSION_ID)
+        .sessions.filter((s) => s.projectId === projectId)
         .sort(newestFirst)
 
       if (scoped.length > 0 && scoped[0]) {
@@ -248,6 +262,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
     selectSession: (sessionId) => {
       const target = get().sessions.find((s) => s.id === sessionId)
       if (!target || !isAssigned(target.projectId)) return
+      usePromptSettingsStore.getState().actions.loadSessionSettings(target.id)
       set(
         { selectedProjectId: target.projectId, activeSessionId: target.id },
         false,
@@ -260,9 +275,7 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
       const newTitle = title.trim()
       if (!newTitle) return
       try {
-        if (sessionId !== QC_MOCK_SESSION_ID) {
-          await window.desktop.renameSession(sessionId, newTitle)
-        }
+        await window.desktop.renameSession(sessionId, newTitle)
         set(
           (state) => ({
             sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, title: newTitle } : s)),
@@ -271,32 +284,35 @@ export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore",
           PROJECT_ACTIONS.RENAME_SESSION,
         )
       } catch (cause) {
-        toast.error(`Could not rename chat: ${formatGeneralErrorMessage(cause)}`)
+        toast.error(DESKTOP_MESSAGES.PROJECTS.RENAME_CHAT_FAILED(formatGeneralErrorMessage(cause)))
       }
     },
 
     deleteSession: async (sessionId) => {
       try {
-        if (sessionId !== QC_MOCK_SESSION_ID) {
-          await window.desktop.deleteSession(sessionId)
-        }
+        await window.desktop.deleteSession(sessionId)
       } catch (cause) {
-        toast.error(`Could not delete chat: ${formatGeneralErrorMessage(cause)}`)
+        toast.error(DESKTOP_MESSAGES.PROJECTS.DELETE_CHAT_FAILED(formatGeneralErrorMessage(cause)))
         return false
       }
 
       const previousSessionId = get().activeSessionId
+      const targetProjectId = get().sessions.find((s) => s.id === sessionId)?.projectId ?? get().selectedProjectId
+      const wasActive = previousSessionId === sessionId
+      usePromptSettingsStore.getState().actions.clearSessionSettings(sessionId)
       set((state) => {
         const sessions = state.sessions.filter((s) => s.id !== sessionId)
         return {
           sessions,
-          activeSessionId: state.activeSessionId === sessionId
-            ? (sessions.filter((s) => s.projectId === state.selectedProjectId && s.id !== QC_MOCK_SESSION_ID).sort(newestFirst)[0]?.id ?? null)
-            : state.activeSessionId,
+          activeSessionId: state.activeSessionId === sessionId ? null : state.activeSessionId,
         }
       }, false, PROJECT_ACTIONS.DELETE_SESSION)
-      const selected = get().activeSessionId
-      if (selected !== previousSessionId) syncSessionHistory(selected)
+      if (wasActive) {
+        if (targetProjectId) {
+          usePromptSettingsStore.getState().actions.openProjectDraft(targetProjectId)
+        }
+        syncSessionHistory(null)
+      }
       return true
     },
 

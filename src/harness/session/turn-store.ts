@@ -1,3 +1,4 @@
+import type { PromptImageAttachment } from "../../contracts/commands"
 import { decodeParts, isMediaRefPart, type StoredMessagePart } from "../../contracts/message-parts"
 import type { ResponseInputItem } from "../../domain/chat/types"
 import type { MediaBlob } from "../context/media"
@@ -21,6 +22,7 @@ export interface BeginTurnInput {
   clientRequestId: string
   prompt: string
   workspacePath: string
+  images?: readonly PromptImageAttachment[]
 }
 
 export interface BeginTurnResult {

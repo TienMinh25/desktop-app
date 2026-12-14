@@ -1,4 +1,5 @@
 import { AUTH_SERVICE_UNAVAILABLE_MESSAGE } from "../../../contracts/auth"
+import { DESKTOP_MESSAGES } from "../constants"
 
 const IPC_PREFIX_REGEX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z0-9_]+Error:\s*)?/i
 const ERROR_CLASS_PREFIX_REGEX = /^(?:[A-Za-z0-9_]+Error):\s*/
@@ -59,7 +60,7 @@ function cleanErrorMessage(error: unknown): string {
  */
 export function classifyAuthError(
   error: unknown,
-  fallback = "Sign in failed. Please try again.",
+  fallback: string = DESKTOP_MESSAGES.AUTH.SIGN_IN_FAILED,
 ): ClassifiedAuthError {
   const cleaned = cleanErrorMessage(error)
   if (!cleaned) {
@@ -79,7 +80,7 @@ export function classifyAuthError(
 
 export function formatGeneralErrorMessage(
   error: unknown,
-  fallback = "An unexpected error occurred. Please try again.",
+  fallback: string = DESKTOP_MESSAGES.GENERAL.UNEXPECTED_ERROR,
 ): string {
   const cleaned = cleanErrorMessage(error)
   if (!cleaned) return fallback

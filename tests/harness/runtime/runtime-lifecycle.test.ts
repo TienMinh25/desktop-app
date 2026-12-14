@@ -29,8 +29,8 @@ class TrackingEnvironment extends LocalExecutionEnvironment {
 
 function functionCall(name: string, argumentsValue: unknown, callId: string): ChatStreamEvent {
   return {
-    type: "response.output-items",
-    items: [
+    type: "response.completed", finish_reason: "tool_calls",
+    output: [
       {
         type: "function_call",
         id: `fc_${callId}`,
@@ -44,8 +44,8 @@ function functionCall(name: string, argumentsValue: unknown, callId: string): Ch
 
 function assistantOutput(text: string): ChatStreamEvent {
   return {
-    type: "response.output-items",
-    items: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
+    type: "response.completed", finish_reason: "stop",
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }],
   };
 }
 
@@ -71,7 +71,6 @@ it("serializes prompts for the same session", async () => {
         await firstGate;
       }
       yield assistantOutput("ok");
-      yield { type: "stream.finished" };
       activeStreams -= 1;
     },
   };
@@ -101,7 +100,7 @@ it("serializes prompts for the same session", async () => {
     },
   });
   const command = {
-    type: "chat.submit" as const,
+    type: "chat.submit" as const, modelId: 1,
     requestId: "first",
     sessionId: "same-session",
     prompt: "one",
@@ -148,7 +147,7 @@ it("emits chat.failed and closes the execution environment when model creation f
     },
   });
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "failed",
     sessionId: "session",
     prompt: "hello",
@@ -176,7 +175,7 @@ it("commits model aborts as failed and closes the model", async () => {
   const store = new InMemoryTurnStore(1002);
   const events: HarnessEvent[] = [];
   const command: SubmitPromptCommand = {
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "aborted",
     sessionId: "s1",
     prompt: "hello",
@@ -254,11 +253,9 @@ it("passes the selected approval mode from chat command through runtime to permi
       modelTurn += 1;
       if (modelTurn === 1) {
         yield functionCall("write", {}, "call-write");
-        yield { type: "stream.finished" };
       } else {
-        yield { type: "text.delta", text: "done" };
+        yield { type: "response.output_text.delta", delta: "done" };
         yield assistantOutput("done");
-        yield { type: "stream.finished" };
       }
     },
   };
@@ -280,7 +277,7 @@ it("passes the selected approval mode from chat command through runtime to permi
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "approval",
     sessionId: "approval-session",
     prompt: "write",
@@ -295,6 +292,59 @@ it("passes the selected approval mode from chat command through runtime to permi
   expect(
     events.some((event) => event.type === "tool.completed" && event.toolName === "write"),
   ).toBe(true);
+});
+
+it("releases a pending permission request when the user stops the turn", async () => {
+  const events: HarnessEvent[] = [];
+  let permissionRequested!: () => void;
+  const requested = new Promise<void>((resolve) => {
+    permissionRequested = resolve;
+  });
+  let turnFailed!: () => void;
+  const failed = new Promise<void>((resolve) => {
+    turnFailed = resolve;
+  });
+  const tool: HarnessTool = {
+    definition: { type: "function", name: "write", description: "write", parameters: { type: "object" } },
+    async permissionRequests() {
+      return [{ tool: "write", action: "write", resource: "file.txt", reason: "Write a file" }];
+    },
+    async execute() {
+      return "written";
+    },
+  };
+  const tools = new ToolRegistry();
+  tools.register(tool);
+  const runtime = new HarnessRuntime({
+    turns: new InMemoryTurnStore(1002),
+    tools,
+    permissions: new PermissionManager((event) => {
+      if (event.type === "permission.required") permissionRequested();
+    }),
+    createChatModel: () => ({ async *stream() { yield functionCall("write", {}, "call-write"); } }),
+    createExecutionEnvironment: (path) => new TrackingEnvironment(path),
+    emit(event) {
+      events.push(event);
+      if (event.type === "chat.failed") turnFailed();
+    },
+  });
+
+  runtime.submit({
+    type: "chat.submit", modelId: 1,
+    requestId: "stopped-approval",
+    sessionId: "stopped-approval-session",
+    prompt: "write",
+    model: "test",
+    approvalMode: "manual",
+  });
+  await requested;
+  runtime.cancelSession({ type: "chat.cancel", sessionId: "stopped-approval-session" });
+  await failed;
+
+  expect(events.find((event) => event.type === "chat.failed")).toMatchObject({
+    requestId: "stopped-approval",
+    message: "Cancelled",
+  });
 });
 
 it("routes an inline question answer back into the model tool result", async () => {
@@ -323,10 +373,9 @@ it("routes an inline question answer back into the model tool result", async () 
         const lastMessage = request.input.at(-1);
         if (lastMessage?.type === "function_call_output" && typeof lastMessage.output === "string")
           answersSeenByModel.push(lastMessage.output);
-        yield { type: "text.delta", text: "Got it" };
+        yield { type: "response.output_text.delta", delta: "Got it" };
         yield assistantOutput("Got it");
       }
-      yield { type: "stream.finished" };
     },
   };
   const tools = new ToolRegistry();
@@ -353,7 +402,7 @@ it("routes an inline question answer back into the model tool result", async () 
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "question-request",
     sessionId: "question-session",
     prompt: "Ask me",
@@ -397,7 +446,6 @@ it("emits chat.started only after beginTurn succeeds and turns TurnConflictError
     createChatModel: () => ({
       async *stream() {
         yield assistantOutput("never");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -408,7 +456,7 @@ it("emits chat.started only after beginTurn succeeds and turns TurnConflictError
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-conflict",
     sessionId: "s1",
     prompt: "hello",
@@ -428,7 +476,7 @@ it.each(["running", "completed", "failed", "interrupted"] as const)(
   (state) => {
     const store = new InMemoryTurnStore(1002);
     const command: SubmitPromptCommand = {
-      type: "chat.submit",
+      type: "chat.submit", modelId: 1,
       requestId: "repeated",
       sessionId: "s1",
       prompt: "hello",
@@ -481,7 +529,6 @@ it("emits context.warning after chat.started when AGENTS.md triggers a warning",
       createChatModel: () => ({
         async *stream() {
           yield assistantOutput("ok");
-          yield { type: "stream.finished" };
         },
       }),
       createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -492,7 +539,7 @@ it("emits context.warning after chat.started when AGENTS.md triggers a warning",
     });
 
     runtime.submit({
-      type: "chat.submit",
+      type: "chat.submit", modelId: 1,
       requestId: "req-warn",
       sessionId: "s-warn",
       prompt: "hi",
@@ -539,7 +586,6 @@ it("tries a failed finish after the completed write throws and emits chat.failed
     createChatModel: () => ({
       async *stream() {
         yield assistantOutput("answer");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -550,7 +596,7 @@ it("tries a failed finish after the completed write throws and emits chat.failed
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-finish-err",
     sessionId: "s-finish",
     prompt: "hi",
@@ -593,7 +639,6 @@ it("a rolled back completed write leaves the session usable for the next prompt"
     createChatModel: () => ({
       async *stream() {
         yield assistantOutput("answer");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -607,7 +652,7 @@ it("a rolled back completed write leaves the session usable for the next prompt"
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r1",
     sessionId: "s-retry",
     prompt: "hi",
@@ -615,7 +660,7 @@ it("a rolled back completed write leaves the session usable for the next prompt"
     approvalMode: "manual",
   });
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r2",
     sessionId: "s-retry",
     prompt: "again",
@@ -675,7 +720,6 @@ it("emits chat.failed and never chat.completed when appendSteps fails", async ()
     createChatModel: () => ({
       async *stream() {
         yield functionCall("echo", {}, "c1");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -686,7 +730,7 @@ it("emits chat.failed and never chat.completed when appendSteps fails", async ()
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-append-err",
     sessionId: "s-append",
     prompt: "hi",
@@ -730,7 +774,6 @@ it("stops before executing a tool when the session disappears", async () => {
       async *stream() {
         store.deleteSession("s-gone");
         yield functionCall("echo", {}, "c1");
-        yield { type: "stream.finished" };
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -741,7 +784,7 @@ it("stops before executing a tool when the session disappears", async () => {
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "req-gone",
     sessionId: "s-gone",
     prompt: "hi",
@@ -782,7 +825,6 @@ it("fails a tool call on round 25 before persisting or executing it", async () =
       async *stream(request) {
         requests.push(request);
         yield functionCall("echo", {}, `call-${requests.length}`);
-        yield { type: "stream.finished" };
       },
     }),
     emit(event) {
@@ -791,7 +833,7 @@ it("fails a tool call on round 25 before persisting or executing it", async () =
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "limit",
     sessionId: "s-limit",
     prompt: "echo",
@@ -855,8 +897,8 @@ it("stores read media as blob for small images and path reference for PDFs", asy
         round += 1;
         if (round === 1) {
           yield {
-            type: "response.output-items",
-            items: [
+            type: "response.completed", finish_reason: "tool_calls",
+            output: [
               {
                 type: "function_call",
                 id: "fc_img",
@@ -876,7 +918,6 @@ it("stores read media as blob for small images and path reference for PDFs", asy
         } else {
           yield assistantOutput("Read both files");
         }
-        yield { type: "stream.finished" };
       },
     };
 
@@ -890,7 +931,6 @@ it("stores read media as blob for small images and path reference for PDFs", asy
       turns: trackedStore,
       tools,
       permissions: new PermissionManager(() => {}),
-      supportsMediaInput: async () => true,
       createChatModel: () => model,
       createExecutionEnvironment: (path) => new TrackingEnvironment(path),
       emit(event) {
@@ -900,7 +940,7 @@ it("stores read media as blob for small images and path reference for PDFs", asy
     });
 
     runtime.submit({
-      type: "chat.submit",
+      type: "chat.submit", modelId: 1,
       requestId: "req-media",
       sessionId: "s-media",
       prompt: "Read both",
@@ -974,7 +1014,6 @@ it("Stop cancels the running turn: stored as failed Cancelled, chat.failed emitt
           );
         }
         yield assistantOutput("second answer");
-        yield { type: "stream.finished" } as ChatStreamEvent;
       },
     }),
     createExecutionEnvironment: (path) => new TrackingEnvironment(path),
@@ -988,7 +1027,7 @@ it("Stop cancels the running turn: stored as failed Cancelled, chat.failed emitt
   });
 
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r1",
     sessionId: "s-stop",
     prompt: "long task",
@@ -998,7 +1037,7 @@ it("Stop cancels the running turn: stored as failed Cancelled, chat.failed emitt
   await streaming;
   runtime.cancelSession({ type: "chat.cancel", sessionId: "s-stop" });
   runtime.submit({
-    type: "chat.submit",
+    type: "chat.submit", modelId: 1,
     requestId: "r2",
     sessionId: "s-stop",
     prompt: "next",

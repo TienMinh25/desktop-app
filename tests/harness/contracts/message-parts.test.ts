@@ -116,3 +116,12 @@ it("preserves a nullable encrypted reasoning payload", () => {
   const item = { type: "reasoning", id: "r1", summary: [], encrypted_content: null }
   expect(decodeParts(encodeParts([item]))).toEqual([item])
 })
+
+
+it("accepts nested and legacy reasoning parts", () => {
+  const parts = [
+    { type: "reasoning", id: "new", reasoning: { summary: "thinking" } },
+    { type: "reasoning", id: "old", summary: [{ type: "summary_text", text: "thought" }], encrypted_content: null },
+  ]
+  expect(decodeParts(JSON.stringify({ v: 1, parts }))).toEqual(parts)
+})

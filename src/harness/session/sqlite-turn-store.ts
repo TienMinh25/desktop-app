@@ -1,6 +1,7 @@
-import { decodeParts, encodeParts, type StoredMessagePart } from "../../contracts/message-parts"
+import { createHash } from "node:crypto"
+import { decodeParts, encodeParts, type MediaRefPart, type StoredMessagePart } from "../../contracts/message-parts"
 import type { Db } from "../../infrastructure/db/sqlite"
-import type { MediaBlob } from "../context/media"
+import { MEDIA_LIMITS, type MediaBlob } from "../context/media"
 import type { HistoryTurn, TurnRowState } from "../context/types"
 import {
   decodeMessageParts,
@@ -110,7 +111,39 @@ export class SqliteTurnStore implements TurnStore {
       const assistantSeq = maxSeq + 2
       const timestamp = this.now()
 
-      const userParts = encodeParts([{ type: "message", role: "user", content: input.prompt }])
+      const userImageBlobs: Array<{ ref: MediaRefPart; data: Buffer }> = []
+      for (const img of input.images ?? []) {
+        const commaIndex = img.dataUrl.indexOf(",")
+        if (commaIndex === -1) continue
+        const data = Buffer.from(img.dataUrl.slice(commaIndex + 1), "base64")
+        if (data.byteLength === 0) continue
+        if (data.byteLength > MEDIA_LIMITS.imageDbMaxBytes) {
+          throw new Error(`Image ${img.name} exceeds maximum size of ${MEDIA_LIMITS.imageDbMaxBytes} bytes`)
+        }
+        const sha256 = createHash("sha256").update(data).digest("hex")
+        userImageBlobs.push({
+          ref: {
+            type: "ccodex_media_ref",
+            kind: "image",
+            mime: img.mime,
+            name: img.name,
+            bytes: data.byteLength,
+            turnRead: true,
+            sha256,
+          },
+          data,
+        })
+      }
+
+      const userParts = encodeParts([
+        {
+          type: "message",
+          role: "user",
+          content: userImageBlobs.length > 0
+            ? [{ type: "input_text", text: input.prompt }, ...userImageBlobs.map((item) => item.ref)]
+            : input.prompt,
+        },
+      ])
       const assistantParts = encodeParts([])
 
       const insertMessage = this.db.prepare(`
@@ -127,6 +160,19 @@ export class SqliteTurnStore implements TurnStore {
         null,
         input.workspacePath,
       )
+      const userMessageId = Number(userInsert.lastInsertRowid)
+      if (userImageBlobs.length > 0) {
+        const insertBlob = this.db.prepare(`
+          INSERT OR IGNORE INTO media_blob (sha256, mime, bytes, width, height, data, created_at)
+          VALUES (?, ?, ?, NULL, NULL, ?, ?)`)
+        const insertArtifact = this.db.prepare(`
+          INSERT INTO artifacts (message_id, direction, path, name, mime_type, size_bytes, created_at, sha256)
+          VALUES (?, 'in', ?, ?, ?, ?, ?, ?)`)
+        for (const { ref, data } of userImageBlobs) {
+          insertBlob.run(ref.sha256!, ref.mime, ref.bytes, data, timestamp)
+          insertArtifact.run(userMessageId, `media:${ref.sha256!}`, ref.name, ref.mime, ref.bytes, timestamp, ref.sha256!)
+        }
+      }
       const assistantInsert = insertMessage.run(
         input.sessionId,
         assistantSeq,

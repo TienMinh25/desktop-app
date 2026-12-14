@@ -4,7 +4,7 @@ import { QuestionManager } from "../../../src/harness/interaction/question-manag
 
 it("emits a question and resolves only its matching response", async () => {
   const events: HarnessEvent[] = []
-  const questions = new QuestionManager((event) => events.push(event), 1000)
+  const questions = new QuestionManager((event) => events.push(event))
   const answer = questions.ask({ requestId: "request-1", sessionId: "session-1", prompt: "Which approach?", choices: ["A", "B"] })
   const event = events.find((candidate) => candidate.type === "question.required")
   expect(event).toMatchObject({ requestId: "request-1", sessionId: "session-1", prompt: "Which approach?", choices: ["A", "B"] })
@@ -16,19 +16,20 @@ it("emits a question and resolves only its matching response", async () => {
   await expect(answer).resolves.toBe("A")
 })
 
-it("expires pending questions and ignores late replies", async () => {
+it("keeps pending questions open until the matching response arrives", async () => {
   const events: HarnessEvent[] = []
-  const questions = new QuestionManager((event) => events.push(event), 5)
+  const questions = new QuestionManager((event) => events.push(event))
   const answer = questions.ask({ requestId: "request-2", sessionId: "session-2", prompt: "Continue?" })
+  const required = events.find((event) => event.type === "question.required")
+  expect(required?.type).toBe("question.required")
+  if (required?.type !== "question.required") throw new Error("Expected a question.required event")
 
-  await expect(answer).rejects.toThrow("Question request expired")
-  const expired = events.find((event) => event.type === "question.expired")
-  expect(expired).toBeDefined()
-  if (expired?.type === "question.expired") questions.respond(expired.questionRequestId, "too late")
+  questions.respond(required.questionRequestId, "yes")
+  await expect(answer).resolves.toBe("yes")
 })
 
 it("rejects all pending questions when the manager closes", async () => {
-  const questions = new QuestionManager(() => {}, 1000)
+  const questions = new QuestionManager(() => {})
   const answer = questions.ask({ requestId: "request-3", sessionId: "session-3", prompt: "Need input" })
 
   questions.close()

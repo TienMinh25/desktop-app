@@ -6,6 +6,7 @@ out
 dist
 *.tgz
 release
+work
 
 # code coverage
 coverage

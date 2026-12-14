@@ -33,30 +33,11 @@
   margin-bottom: 24px;
 }
 
-.mainTabsViewport {
-  width: 100%;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  overscroll-behavior-x: contain;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
-}
-
 .tabsGroup {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: nowrap;
-}
-
-.mainTabsViewport .tabsGroup {
-  width: max-content;
-  min-width: max-content;
-  flex: 0 0 auto;
 }
 
 .connectorToolbar {

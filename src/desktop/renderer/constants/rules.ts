@@ -45,3 +45,26 @@ export const DEBUG_LOG_CONFIG = {
     "sidebar:search",
   ],
 } as const
+
+export const PROMPT_IMAGE_CONFIG = {
+  MAX_PASTED_IMAGES: 4,
+  MAX_INPUT_IMAGE_BYTES: 20 * 1024 * 1024,
+  SUPPORTED_MIMES: new Set([
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+  ]),
+} as const
+
+export const PROMPT_EDITOR_CONFIG = {
+  CLIPBOARD_SEGMENTS_MIME: "application/x-ccodex-prompt",
+  MENTION_SEARCH_DEBOUNCE_MS: 70,
+} as const
+
+export const STREAMING_DISPLAY_CONFIG = {
+  BASE_CHARS_PER_SEC: 180,
+  BACKLOG_CATCHUP_FACTOR: 6,
+  MAX_CHARS_PER_SEC: 1200,
+} as const

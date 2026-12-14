@@ -9,6 +9,7 @@ files:
   - "!docs/*"
   - "!tests/*"
   - "!scripts/*"
+  - "!work/**/*"
   - "!electron.vite.config.{js,ts,mjs,cjs}"
   - "!tsconfig*.json"
 # better-sqlite3 ships N-API prebuilds for every target; rebuilding needs Visual Studio/node-gyp
@@ -32,6 +33,8 @@ nsis:
 mac:
   icon: build/cmc_logo.icns
   category: public.app-category.developer-tools
+  # These architecture-specific native files are shipped side by side in a universal app.
+  x64ArchFiles: "**/node_modules/{@vscode/ripgrep-darwin-*/bin/rg,better-sqlite3/prebuilds/darwin-*.node}"
   target:
     - target: dmg
     - target: zip
