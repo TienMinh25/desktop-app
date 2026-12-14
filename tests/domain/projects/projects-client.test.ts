@@ -81,3 +81,8 @@ test("fetchProjects stops at total_pages when has_next stays true", async () => 
   expect(await fetchProjects(http)).toHaveLength(2)
   expect(seen).toHaveLength(2)
 })
+
+test("fetchProjects treats department_id 0 as no department", async () => {
+  const { http } = backend([page([{ id: 42, key: "P-1460", name: "Innocellent", department_id: 0 }], false)])
+  expect(await fetchProjects(http)).toEqual([expect.objectContaining({ departmentId: null })])
+})

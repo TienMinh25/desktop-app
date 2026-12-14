@@ -4,7 +4,7 @@ import type { BackendHttpClient } from "../../../infrastructure/http/backend-htt
 import { handleHarnessEvent } from "./harness-events"
 import type { registerRepo, scanRepo } from "./remote-scanner"
 import { purgeExpired } from "./store"
-import { uploadDelayMs, uploadOnce, type UploadResult } from "./uploader"
+import { MAX_BATCH, uploadDelayMs, uploadOnce, type UploadResult } from "./uploader"
 
 const UPLOAD_DEBOUNCE_MS = 5_000
 const UPLOAD_INTERVAL_MS = 300_000
@@ -59,6 +59,7 @@ export class MetricsService {
   private readonly register?: RegisterRepoFn
   private readonly random: () => number
   private readonly workspaces = new Set<string>()
+  private readonly heldWorkspaces = new Set<string>()
   private readonly registrations = new Set<Promise<void>>()
   private readonly workspaceRegistrations = new Map<string, Promise<void>>()
   private readonly repos = new Map<string, WatchedScan>()
@@ -109,6 +110,18 @@ export class MetricsService {
     }
     if (this.uploadMode === "debounce" || this.uploadMode === "backoff") return
     this.scheduleUpload(UPLOAD_DEBOUNCE_MS, "debounce")
+  }
+
+  get isPaused(): boolean {
+    return this.paused
+  }
+
+  // Only the first prompt of a workspace waits, a broken remote must not slow every prompt
+  holdForWorkspace(path: string): Promise<void> | null {
+    const first = !this.heldWorkspaces.has(path)
+    this.heldWorkspaces.add(path)
+    const registration = this.watchWorkspace(path)
+    return first ? registration : null
   }
 
   watchWorkspace(path: string): Promise<void> {
@@ -194,7 +207,8 @@ export class MetricsService {
     if (this.stopped || this.started) return
     this.started = true
     if (!this.paused && !this.needsLogin && !this.uploadRun && !this.uploadTimer) {
-      this.scheduleUpload(UPLOAD_INTERVAL_MS, "periodic")
+      const backlog = this.db.prepare("SELECT 1 FROM metric_outbox WHERE status = 'pending' LIMIT 1").get()
+      this.scheduleUpload(backlog ? UPLOAD_DEBOUNCE_MS : UPLOAD_INTERVAL_MS, backlog ? "debounce" : "periodic")
     }
     try {
       purgeExpired(this.db, this.now())
@@ -335,7 +349,7 @@ export class MetricsService {
       }
 
       this.uploadFailures = 0
-      if (this.uploadQueued) {
+      if (this.uploadQueued || result.sent === MAX_BATCH) {
         this.uploadQueued = false
         this.scheduleUpload(UPLOAD_DEBOUNCE_MS, "debounce")
         return

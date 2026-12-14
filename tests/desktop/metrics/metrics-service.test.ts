@@ -42,7 +42,7 @@ function acceptingHttp() {
   return {
     postSerialized: mock<BackendHttpClient["postSerialized"]>(async (_path, body) => {
       const results = (JSON.parse(body) as MetricEvent[]).map(({ event_id }) => ({ event_id, status: "accepted" }))
-      return new Response(JSON.stringify({ data: { results }, metadata: { code: "success" } }))
+      return new Response(JSON.stringify({ data: { results }, metadata: { code: "0000" } }))
     }),
   }
 }
@@ -169,13 +169,13 @@ test("start schedules daily purgeExpired and keeps pending outbox rows", () => {
 
   service.start()
   service.start()
-  expect(timers.active().map((t) => t.ms)).toEqual([FIVE_MINUTES_MS, DAY_MS])
+  expect(timers.active().map((t) => t.ms)).toEqual([DEBOUNCE_MS, DAY_MS])
 
   timers.fireByMs(DAY_MS)
   expect((db.prepare("SELECT COUNT(*) AS n FROM ai_edits").get() as { n: number }).n).toBe(0)
   expect((db.prepare("SELECT COUNT(*) AS n FROM counted_lines").get() as { n: number }).n).toBe(0)
   expect(db.prepare("SELECT event_id FROM metric_outbox").all()).toEqual([{ event_id: "pending-1" }])
-  expect(timers.active().map((t) => t.ms)).toEqual([FIVE_MINUTES_MS, DAY_MS])
+  expect(timers.active().map((t) => t.ms)).toEqual([DEBOUNCE_MS, DAY_MS])
 
   now += DAY_MS
   expect(timers.active().filter((t) => t.ms === DAY_MS)).toHaveLength(1)
@@ -737,4 +737,34 @@ test("FIX-X #11 start purges expired rows before any timer fires", async () => {
   expect(outboxCount(db)).toBe(0)
   expect(timers.entries.every((timer) => !timer.fired)).toBe(true)
   await service.stop()
+})
+
+test("events left from the last run are sent soon after start", () => {
+  const db = memoryDb()
+  enqueue(db, { event_id: "e1", kind: "prompt", project_id: 42, model_name: "m", count: 1, occurred_at: "2026-12-12T03:00:00.000Z", detail_json: null })
+  const timers = createFakeTimers()
+  new MetricsService({ db, http: acceptingHttp(), setTimer: timers.setTimer }).start()
+  expect(timers.active().map((t) => t.ms)).toEqual([DEBOUNCE_MS, DAY_MS])
+})
+
+test("a full batch is followed by the next one without waiting for the periodic timer", async () => {
+  const db = memoryDb()
+  const timers = createFakeTimers()
+  const upload = mock(async () => emptyResult({ sent: 100, accepted: 100 }))
+  const service = new MetricsService({ db, http: acceptingHttp(), setTimer: timers.setTimer, upload })
+  service.start()
+  timers.fireByMs(FIVE_MINUTES_MS)
+  await flushMicrotasks()
+  expect(timers.active().map((t) => t.ms)).toEqual([DAY_MS, DEBOUNCE_MS])
+})
+
+test("only the first prompt of a workspace is held, even when registration keeps failing", async () => {
+  const register = mock(async () => null)
+  const service = new MetricsService({ db: memoryDb(), http: acceptingHttp(), scan: mock(async () => null), register })
+  const first = service.holdForWorkspace("/w")
+  expect(first).not.toBeNull()
+  await first
+  await flushMicrotasks()
+  expect(service.holdForWorkspace("/w")).toBeNull()
+  expect(register).toHaveBeenCalledTimes(2)
 })

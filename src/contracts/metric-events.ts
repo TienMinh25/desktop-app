@@ -1,3 +1,6 @@
+import { z } from "zod"
+import { createApiSuccessEnvelopeSchema } from "./api-response"
+
 export const METRIC_EVENT_TYPES = {
   TURN_STARTED: "metric.turn_started",
   FILE_WRITTEN: "metric.file_written",
@@ -47,3 +50,8 @@ export function isMetricEvent(value: unknown): value is HarnessMetricEvent {
 }
 
 export const METRIC_FILE_MAX_BYTES = 1_048_576
+
+// POST /api/v3/metrics
+export const MetricsResponseSchema = createApiSuccessEnvelopeSchema(
+  z.object({ results: z.array(z.object({ event_id: z.string(), status: z.string() })) }),
+)

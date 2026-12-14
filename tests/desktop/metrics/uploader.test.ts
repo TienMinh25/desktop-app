@@ -38,7 +38,7 @@ function rows(db: Db) {
 }
 
 function success(results: Array<{ event_id: string; status: string }>): Response {
-  return new Response(JSON.stringify({ data: { results }, metadata: { code: "success" } }))
+  return new Response(JSON.stringify({ data: { results }, metadata: { code: "0000" } }))
 }
 
 function httpReturning(response: Response) {
@@ -69,7 +69,7 @@ test("the real HTTP client lets the metrics route through", async () => {
   const http = new BackendHttpClient("https://company.test", tokens, undefined, async (input, init) => {
     urls.push(String(input))
     const events = JSON.parse(String(init?.body)) as MetricEvent[]
-    return new Response(JSON.stringify({ data: { results: events.map((e) => ({ event_id: e.event_id, status: "accepted" })) } }), { status: 200 })
+    return new Response(JSON.stringify({ data: { results: events.map((e) => ({ event_id: e.event_id, status: "accepted" })) }, metadata: { code: "0000" } }), { status: 200 })
   })
   expect(await uploadOnce(memoryDb(1), http)).toMatchObject({ sent: 1, accepted: 1 })
   expect(urls).toEqual(["https://company.test/api/v3/metrics"])
@@ -299,4 +299,20 @@ test("a temporary HTTP error during splitting preserves rejected rows and retrie
   expect(calls).toBe(4)
   expect(rows(db)[0]).toMatchObject({ event_id: "e1", status: "rejected", attempts: 0, last_error: "HTTP 422" })
   expect(rows(db).slice(1).every((row) => row.status === "pending" && row.attempts === 1)).toBe(true)
+})
+
+test("a missing metric.write permission keeps every event for later", async () => {
+  const db = memoryDb(3)
+  const http = { postSerialized: mock<BackendHttpClient["postSerialized"]>(async () =>
+    new Response(JSON.stringify({ metadata: { code: "1003" }, error: "permission denied" }), { status: 403 })) }
+  expect(await uploadOnce(db, http)).toMatchObject({ rejected: 0, retryLater: true })
+  expect(http.postSerialized).toHaveBeenCalledTimes(1)
+  expect(rows(db).map((row) => row.status)).toEqual(["pending", "pending", "pending"])
+})
+
+test("a 200 response with another metadata code deletes nothing", async () => {
+  const db = memoryDb(1)
+  const body = { data: { results: [{ event_id: "e1", status: "accepted" }] }, metadata: { code: "9000" } }
+  expect(await uploadOnce(db, httpReturning(new Response(JSON.stringify(body))))).toMatchObject({ accepted: 0, retryLater: true })
+  expect(rows(db)).toHaveLength(1)
 })

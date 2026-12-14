@@ -1,4 +1,5 @@
 import type { Response } from "undici-types"
+import { MetricsResponseSchema } from "../../../contracts/metric-events"
 import type { Db } from "../../../infrastructure/db/sqlite"
 import { AuthenticationExpiredError, type BackendHttpClient } from "../../../infrastructure/http/backend-http-client"
 import { AuthServiceError } from "../auth-service"
@@ -21,21 +22,6 @@ export interface UploadResult {
 interface OutboxRow {
   event_id: string
   payload_json: string
-}
-
-interface EventResult {
-  event_id: string
-  status: string
-}
-
-function responseResults(body: unknown): EventResult[] {
-  const results = (body as { data?: { results?: unknown } } | null)?.data?.results
-  if (!Array.isArray(results) || !results.every((item: unknown) =>
-    typeof item === "object" && item !== null && "event_id" in item && typeof item.event_id === "string"
-    && "status" in item && typeof item.status === "string")) {
-    throw new Error("Malformed metrics response")
-  }
-  return results as EventResult[]
 }
 
 export async function uploadOnce(
@@ -73,13 +59,17 @@ export async function uploadOnce(
   const send = async (events: OutboxRow[]): Promise<void> => {
     if (result.retryLater || result.needsLogin) return
     let response: Response
-    let results: EventResult[] = []
+    let results: Array<{ event_id: string; status: string }> = []
+    let denied = false
     try {
       const timeout = AbortSignal.timeout(30_000)
       const requestSignal = AbortSignal.any(signal ? [signal, timeout] : [timeout])
       response = await http.postSerialized(METRICS_PATH, `[${events.map((row) => row.payload_json).join(",")}]`, {}, requestSignal)
-      if (response.status === 200) results = responseResults(await response.json())
-      else await response.body?.cancel()
+      if (response.status === 200) results = MetricsResponseSchema.parse(await response.json()).data.results
+      else if (response.status === 403) {
+        const body = await response.json().catch(() => null) as { error?: unknown } | null
+        denied = body?.error === "permission denied"
+      } else await response.body?.cancel()
     } catch (error) {
       if (error instanceof AuthenticationExpiredError || (error instanceof AuthServiceError && error.code === "unauthenticated")) {
         result.needsLogin = true
@@ -90,6 +80,11 @@ export async function uploadOnce(
     }
     if (response.status === 401) {
       result.needsLogin = true
+      return
+    }
+    // 403 is also the answer to a missing metric.write, which says nothing about the events
+    if (denied) {
+      retry("HTTP 403 permission denied")
       return
     }
     if (DATA_ERROR_STATUSES.includes(response.status)) {

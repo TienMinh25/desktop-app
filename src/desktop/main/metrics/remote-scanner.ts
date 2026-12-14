@@ -100,8 +100,12 @@ export async function registerRepo(db: Db, workspace: string, now = Date.now(), 
     const heads = await lsRemote(rawRoot, signal)
     signal?.throwIfAborted()
     const root = normalizeFilePath(rawRoot)
-    db.prepare(`INSERT OR IGNORE INTO watched_repos (repo_root, repository_id, remote_heads, last_scan_at)
-      VALUES (?, ?, ?, ?)`).run(root, repositoryId(url), JSON.stringify(heads), now)
+    // A new origin needs a new baseline, the same one keeps the baseline it has
+    db.prepare(`INSERT INTO watched_repos (repo_root, repository_id, remote_heads, last_scan_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT (repo_root) DO UPDATE SET repository_id = excluded.repository_id,
+        remote_heads = excluded.remote_heads, last_scan_at = excluded.last_scan_at
+      WHERE watched_repos.repository_id != excluded.repository_id`).run(root, repositoryId(url), JSON.stringify(heads), now)
     return root
   } catch {
     signal?.throwIfAborted()

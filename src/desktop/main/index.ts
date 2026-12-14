@@ -22,7 +22,7 @@ import { LspSettingsStore } from "./lsp-settings-store"
 import { HarnessLifecycle } from "./harness-lifecycle"
 import { MetricsService } from "./metrics/metrics-service"
 import { registerRepo, scanRepo } from "./metrics/remote-scanner"
-import { routeHarnessMessage } from "./metrics/route-message"
+import { heldSubmitOutcome, routeHarnessMessage } from "./metrics/route-message"
 import { IPC_CHANNELS } from "../constants/ipcChannels"
 import { AuthService, AuthServiceError } from "./auth-service"
 import { AuthSessionStore } from "./auth-session-store"
@@ -92,6 +92,7 @@ if (!hasSingleInstanceLock) {
 
 const ccodexDirectory = join(app.getPath("home"), ".ccodex")
 let quitState: "running" | "stopping" | "finished" = "running"
+let harnessExits = 0
 const harness = new HarnessLifecycle({
     fork: forkHarnessProcess,
     configure: configureHarness,
@@ -104,6 +105,7 @@ const harness = new HarnessLifecycle({
         routeHarnessMessage(message, metrics, (event) => broadcastHarnessEvent(event as HarnessEvent))
     },
     onUnexpectedExit() {
+        harnessExits++
         broadcastHarnessEvent({ type: HARNESS_EVENT_TYPES.HARNESS_EXITED })
     },
     readyTimeoutMs: HARNESS_READY_TIMEOUT_MS,
@@ -507,16 +509,29 @@ ipcMain.on(IPC_CHANNELS.HARNESS_COMMAND, (event, command: unknown) => {
         })
     }
     if (command.type === HARNESS_COMMAND_TYPES.CHAT_SUBMIT && command.workspacePath && metrics) {
-        const registration = metrics.watchWorkspace(resolve(app.getPath("home"), command.workspacePath))
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const timeout = new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, 3_000)
-        })
-        void Promise.race([registration, timeout]).then(() => {
-            clearTimeout(timer)
-            forward()
-        })
-        return
+        const registration = metrics.holdForWorkspace(resolve(app.getPath("home"), command.workspacePath))
+        if (registration) {
+            const before = { metrics, harnessExits }
+            let timer: ReturnType<typeof setTimeout> | undefined
+            const timeout = new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 3_000)
+            })
+            void Promise.race([registration, timeout]).then(() => {
+                clearTimeout(timer)
+                const outcome = heldSubmitOutcome(before, {
+                    metrics,
+                    harnessExits,
+                    paused: metrics?.isPaused ?? false,
+                    assigned: !!db && isSessionInAssignedProject(db, command.sessionId),
+                })
+                if (outcome === "send") return forward()
+                if (outcome === "silent" || event.sender.isDestroyed()) return
+                const { requestId, sessionId, prompt } = command
+                const message = outcome === "signing" ? "Sign-in is changing. Try again." : "You no longer have access to this project"
+                event.sender.send(IPC_CHANNELS.HARNESS_EVENT, { type: HARNESS_EVENT_TYPES.CHAT_FAILED, requestId, sessionId, prompt, message } satisfies HarnessEvent)
+            })
+            return
+        }
     }
     forward()
 })

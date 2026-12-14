@@ -201,3 +201,16 @@ test("gitOk returns false for a real non-zero exit", async () => {
   const fixture = makeFixture()
   expect(await gitOk(fixture.dev, ["cat-file", "-e", `${"0".repeat(40)}^{commit}`])).toBe(false)
 })
+
+test("registering again after origin changed stores the new repository", async () => {
+  const fixture = makeFixture()
+  const other = makeFixture()
+  const root = await registerRepo(db, fixture.dev, 1000)
+  const before = db.prepare("SELECT repository_id FROM watched_repos WHERE repo_root = ?").get(root) as { repository_id: string }
+  const url = gitSync(other.dev, "remote", "get-url", "origin").trim()
+  gitSync(fixture.dev, "remote", "set-url", "origin", url)
+  await registerRepo(db, fixture.dev, 2000)
+  const after = db.prepare("SELECT repository_id FROM watched_repos WHERE repo_root = ?").get(root) as { repository_id: string }
+  expect(after.repository_id).toBe(repositoryId(url))
+  expect(after.repository_id).not.toBe(before.repository_id)
+})
