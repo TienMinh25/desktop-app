@@ -2,7 +2,7 @@ import { z } from "zod"
 import { API_RESPONSE_CODES, ApiMetadataSchema, ApiPaginationSchema } from "./api-response"
 
 // GET /api/v2/projects?source=desktop-app&page=&page_size=
-const DesktopProjectSchema = z.object({ id: z.number(), key: z.string(), name: z.string(), is_active: z.boolean() })
+const DesktopProjectSchema = z.object({ id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), key: z.string(), name: z.string(), is_active: z.boolean(), department_id: z.number().nullable().optional() })
 
 // Pagination is required here, the shared metadata schema has it optional
 export const DesktopProjectsPageSchema = z.object({
@@ -14,7 +14,7 @@ export type DesktopProjectsPage = z.input<typeof DesktopProjectsPageSchema>
 
 // IPC payloads for projects and chat sessions (main <-> renderer)
 export interface ProjectRow {
-  id: string
+  id: number
   key: string
   name: string
   // false once the backend list no longer has the project, its chats stay in the DB
@@ -24,7 +24,7 @@ export interface ProjectRow {
 
 export interface SessionRow {
   id: string
-  projectId: string
+  projectId: number
   title: string
   lastPreview: string | null
   updatedAt: number
@@ -43,6 +43,6 @@ export interface ProjectsListResult {
 
 // Ids of assigned projects whose name matches and sessions whose title matches
 export interface SidebarSearchResult {
-  projectIds: string[]
+  projectIds: number[]
   sessionIds: string[]
 }

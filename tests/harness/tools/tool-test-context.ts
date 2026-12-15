@@ -4,14 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PermissionRequirement } from "../../../src/harness/permissions/permission-manager";
 import { LocalExecutionEnvironment } from "../../../src/harness/execution/local-execution-environment";
-import type { ToolContext } from "../../../src/harness/agent/tool-registry";
+import type { FileWrite, ToolContext } from "../../../src/harness/agent/tool-registry";
 import type { TodoInput } from "../../../src/contracts/todos";
 
 export async function createToolTestContext() {
   const workspacePath = await mkdtemp(join(tmpdir(), "harness-tool-"));
   const permissionRequirements: PermissionRequirement[] = [];
   const todoUpdates: TodoInput[][] = [];
+  const fileWrites: FileWrite[] = []
   const context: ToolContext = {
+    reportFileWritten(change) { fileWrites.push(change) },
     workspacePath,
     requestId: "request-test",
     sessionId: `session-${Math.random()}`,
@@ -30,6 +32,7 @@ export async function createToolTestContext() {
   };
   return {
     context,
+    fileWrites,
     permissionRequirements,
     todoUpdates,
     async cleanup() {

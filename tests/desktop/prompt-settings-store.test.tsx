@@ -108,6 +108,19 @@ test("catalog load failure blocks prompt sending and shows the error, a later lo
   )
 })
 
+test("project drafts are keyed by the numeric project id", () => {
+  const { actions } = usePromptSettingsStore.getState()
+  actions.reset()
+  actions.openProjectDraft(42)
+  expect(usePromptSettingsStore.getState().drafts[42]).toBeDefined()
+  actions.promoteDraftToSession(42, "sess-new")
+  expect(usePromptSettingsStore.getState().drafts[42]).toBeUndefined()
+  actions.openProjectDraft(7)
+  actions.clearProjectDraft(7)
+  expect(usePromptSettingsStore.getState().drafts[7]).toBeUndefined()
+  actions.reset()
+})
+
 test("skipFullAccessWarningSessions is scoped per session and promotes from draft to new session", () => {
   const { actions } = usePromptSettingsStore.getState()
   actions.reset()
@@ -116,15 +129,15 @@ test("skipFullAccessWarningSessions is scoped per session and promotes from draf
   expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["sess-a"]).toBe(true)
   expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["sess-b"]).toBeUndefined()
 
-  actions.setSkipFullAccessWarning("draft:proj-1", true)
-  actions.promoteDraftToSession("proj-1", "sess-new")
+  actions.setSkipFullAccessWarning("draft:1", true)
+  actions.promoteDraftToSession(1, "sess-new")
   const afterPromote = usePromptSettingsStore.getState().skipFullAccessWarningSessions
   expect(afterPromote["sess-new"]).toBe(true)
-  expect(afterPromote["draft:proj-1"]).toBeUndefined()
+  expect(afterPromote["draft:1"]).toBeUndefined()
 
-  actions.setSkipFullAccessWarning("draft:proj-2", true)
-  actions.clearProjectDraft("proj-2")
-  expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["draft:proj-2"]).toBeUndefined()
+  actions.setSkipFullAccessWarning("draft:2", true)
+  actions.clearProjectDraft(2)
+  expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["draft:2"]).toBeUndefined()
 
   actions.clearSessionSettings("sess-a")
   expect(usePromptSettingsStore.getState().skipFullAccessWarningSessions["sess-a"]).toBeUndefined()

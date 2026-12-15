@@ -1,6 +1,6 @@
 import type { HarnessTool } from "../agent/tool-registry";
 import type { ResolvedPath } from "../execution/execution-environment";
-import { definition, objectArgs, permissionRequest, stringArg } from "./tool-utils";
+import { definition, objectArgs, permissionRequest, reportSafely, stringArg } from "./tool-utils";
 
 export const editTool: HarnessTool = {
   definition: definition(
@@ -59,7 +59,8 @@ export const editTool: HarnessTool = {
       ? original.split(oldString).join(newString)
       : original.slice(0, first) + newString + original.slice(first + oldString.length);
     if (updated === original) throw new Error("edit produced no changes");
-    await context.environment.writeTextFile(resolved.path, updated);
+    await context.environment.writeTextFile(resolved.path, updated)
+    reportSafely(context, { path: resolved.path, before: original, after: updated })
     return `Edited ${resolved.path}`;
   },
 };

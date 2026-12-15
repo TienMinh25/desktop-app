@@ -1,3 +1,4 @@
+import type { FileWrite } from "../agent/tool-registry"
 import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import type { Stats } from "node:fs";
@@ -281,7 +282,7 @@ export class LocalExecutionEnvironment implements ExecutionEnvironment {
     );
   }
 
-  async applyPatch(patch: string, authorizedPaths?: string[]): Promise<string> {
+  async applyPatch(patch: string, authorizedPaths?: string[], onFileWritten?: (change: FileWrite) => void): Promise<string> {
     const paths = this.validatePatch(patch);
     const operations = parseOpenCodePatch(patch);
     if (authorizedPaths) {
@@ -296,7 +297,7 @@ export class LocalExecutionEnvironment implements ExecutionEnvironment {
     }
     if (operations.length === 0) throw new Error("Patch does not contain any file operations");
     const workspace = await realpath(this.workspacePath);
-    const changes: Array<{ sourcePath?: string; targetPath: string; content: string | null }> = [];
+    const changes: Array<{ sourcePath?: string; targetPath: string; source: string; content: string | null }> = [];
     const touchedPaths = new Set<string>();
 
     for (const operation of operations) {
@@ -354,6 +355,7 @@ export class LocalExecutionEnvironment implements ExecutionEnvironment {
       changes.push({
         ...(operation.kind === "move" ? { sourcePath: target.path } : {}),
         targetPath: targetName === operation.path ? target.path : targetResolved.path,
+        source,
         content,
       });
     }
@@ -361,8 +363,15 @@ export class LocalExecutionEnvironment implements ExecutionEnvironment {
     // All paths and source contents are validated before the first mutation.
     for (const change of changes) {
       if (change.sourcePath) await unlink(change.sourcePath);
-      if (change.content !== null) await this.writeTextFile(change.targetPath, change.content);
-      else if (!change.sourcePath) await unlink(change.targetPath);
+      if (change.content !== null) {
+        await this.writeTextFile(change.targetPath, change.content)
+        onFileWritten?.({
+          path: change.targetPath,
+          ...(change.sourcePath ? { sourcePath: change.sourcePath } : {}),
+          before: change.source,
+          after: change.content,
+        })
+      } else if (!change.sourcePath) await unlink(change.targetPath)
     }
     return `Patch applied to ${paths.join(", ")}`;
   }

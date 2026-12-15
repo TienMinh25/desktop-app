@@ -71,7 +71,7 @@ export function ProjectSidebar() {
   // Until the first result arrives the full list stays on screen
   const searching = !!query && !!hits
   const sessionHit = (session: ChatSession) => !!hits?.sessionIds.includes(session.id)
-  const projectHit = (projectId: string) => !!hits?.projectIds.includes(projectId)
+  const projectHit = (projectId: number) => !!hits?.projectIds.includes(projectId)
   const hasMatch = !searching || projects.some((p) => projectHit(p.id) || sessions.some((s) => s.projectId === p.id && sessionHit(s)))
 
   const handleSessionMouseEnter = (event: MouseEvent<HTMLDivElement>) => {

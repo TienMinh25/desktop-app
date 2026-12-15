@@ -21,14 +21,14 @@ const PROJECT_ACTIONS = {
 } as const
 
 export interface ProjectItem {
-  id: string
+  id: number
   key: string
   name: string
 }
 
 export interface ChatSession {
   id: string
-  projectId: string
+  projectId: number
   title: string
   hasHistory: boolean
   updatedAt: number
@@ -50,22 +50,22 @@ interface ProjectStoreState {
   assignedProjects: ProjectItem[]
   loadError: string | null
   isLoaded: boolean
-  selectedProjectId: string | null
+  selectedProjectId: number | null
   sessions: ChatSession[]
   activeSessionId: string | null
-  expandedProjects: Record<string, boolean>
+  expandedProjects: Record<number, boolean>
   shouldFocusPrompt: boolean
   // Projects the user was just removed from, waiting for the notice to be dismissed
   removedProjects: RemovedProject[]
 
   actions: {
     initProjects: () => () => void
-    selectProject: (projectId: string) => void
-    toggleExpandProject: (projectId: string) => void
+    selectProject: (projectId: number) => void
+    toggleExpandProject: (projectId: number) => void
     selectSession: (sessionId: string) => void
-    createNewChat: (projectId?: string | null, options?: { focusPrompt?: boolean }) => void
+    createNewChat: (projectId?: number | null, options?: { focusPrompt?: boolean }) => void
     clearPromptFocus: () => void
-    createSessionForPrompt: (projectId: string, prompt: string) => Promise<string | null>
+    createSessionForPrompt: (projectId: number, prompt: string) => Promise<string | null>
     renameSession: (sessionId: string, title: string) => Promise<void>
     deleteSession: (sessionId: string) => Promise<boolean>
     dismissRemovedProjects: () => void
@@ -77,16 +77,16 @@ const INITIAL_PROJECT_STATE = {
   assignedProjects: [] as ProjectItem[],
   loadError: null as string | null,
   isLoaded: false,
-  selectedProjectId: null as string | null,
+  selectedProjectId: null as number | null,
   sessions: [] as ChatSession[],
   activeSessionId: null as string | null,
-  expandedProjects: {} as Record<string, boolean>,
+  expandedProjects: {} as Record<number, boolean>,
   shouldFocusPrompt: false,
   removedProjects: [] as RemovedProject[],
 }
 
 export const useProjectStore = createAppStore<ProjectStoreState>("ProjectStore", (set, get) => {
-  const isAssigned = (projectId: string) =>
+  const isAssigned = (projectId: number) =>
     get().assignedProjects.some((project) => project.id === projectId)
 
   const syncSessionHistory = (sessionId: string | null) => {

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
+import { basename, isAbsolute, join, resolve } from "node:path"
 import { mkdir } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, protocol, screen, shell, utilityProcess, type NativeImage, type UtilityProcess } from "electron"
@@ -20,6 +20,9 @@ import { LSP_SERVER_CATALOG } from "../../domain/lsp/lsp-registry"
 import { LspSettingsStore } from "./lsp-settings-store"
 import { SharePointUpdater } from "./sharepoint-updater"
 import { HarnessLifecycle } from "./harness-lifecycle"
+import { MetricsService } from "./metrics/metrics-service"
+import { registerRepo, scanRepo } from "./metrics/remote-scanner"
+import { heldSubmitOutcome, routeHarnessMessage } from "./metrics/route-message"
 import { IPC_CHANNELS } from "../constants/ipcChannels"
 import { AuthService, AuthServiceError } from "./auth-service"
 import { AuthSessionStore } from "./auth-session-store"
@@ -87,6 +90,7 @@ if (!hasSingleInstanceLock) {
 
 const ccodexDirectory = join(app.getPath("home"), ".ccodex")
 let quitState: "running" | "stopping" | "finished" = "running"
+let harnessExits = 0
 const harness = new HarnessLifecycle({
     fork: forkHarnessProcess,
     configure: configureHarness,
@@ -96,9 +100,10 @@ const harness = new HarnessLifecycle({
             void handleHarnessAuthRequest(child, request.data)
             return
         }
-        broadcastHarnessEvent(message as HarnessEvent)
+        routeHarnessMessage(message, metrics, (event) => broadcastHarnessEvent(event as HarnessEvent))
     },
     onUnexpectedExit() {
+        harnessExits++
         broadcastHarnessEvent({ type: HARNESS_EVENT_TYPES.HARNESS_EXITED })
     },
     readyTimeoutMs: HARNESS_READY_TIMEOUT_MS,
@@ -185,6 +190,8 @@ async function handleHarnessAuthRequest(child: UtilityProcess, request: AuthRpcR
 }
 
 let db: Db | null = null
+// Null while signed out, owns metric events, uploads and push scans of the signed-in account
+let metrics: MetricsService | null = null
 let projectsHttp: BackendHttpClient | null = null
 
 function getDb(): Db {
@@ -215,6 +222,9 @@ function switchAccount(username: string | null): Promise<void> {
         // A running sync finishes on the DB it started with
         await projectSyncRun
         projectSync = { syncedAt: null, error: null }
+        // Stops uploads and scans before their DB closes
+        await metrics?.stop()
+        metrics = null
         closeDb()
         lspSettingsStore = null
         accountDir = null
@@ -229,6 +239,8 @@ function switchAccount(username: string | null): Promise<void> {
         db = next
         lspSettingsStore = new LspSettingsStore(nextDir, process.env, process.platform, app.getPath("home"))
         accountDir = nextDir
+        metrics = new MetricsService({ db: next, http: getProjectsHttp(), scan: scanRepo, register: registerRepo, isCurrentAccount: () => accountDir === nextDir })
+        metrics.start()
     })
     accountSwitch = run.catch(() => {})
     return run
@@ -316,11 +328,11 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.MODEL_CATALOG_LIST, async (event) => {
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_LIST, async (event, projectId: unknown) => {
     requireTrustedSender(event)
-    return listSessions(getDb(), requireText(projectId, "projectId"))
+    return listSessions(getDb(), requireProjectId(projectId))
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_CREATE, async (event, projectId: unknown, title: unknown) => {
     requireTrustedSender(event)
-    return createSession(getDb(), requireText(projectId, "projectId"), app.getPath("home"), requireText(title, "title"))
+    return createSession(getDb(), requireProjectId(projectId), app.getPath("home"), requireText(title, "title"))
 })
 registerIpcHandler(ipcMain, IPC_CHANNELS.SESSIONS_RENAME, async (event, sessionId: unknown, title: unknown) => {
     requireTrustedSender(event)
@@ -377,6 +389,13 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.DEBUG_CLEAR_LOGS, async (event) => {
 })
 
 // Reject blank renderer input before calling the stores
+function requireProjectId(value: unknown): number {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+        throw new Error("projectId must be a positive safe integer")
+    }
+    return value
+}
+
 function requireText(value: unknown, name: string): string {
     if (typeof value !== "string" || !value.trim()) throw new Error(`${name} must be a non-empty string`)
     return value.trim()
@@ -436,22 +455,50 @@ ipcMain.on(IPC_CHANNELS.HARNESS_COMMAND, (event, command: unknown) => {
         event.sender.send(IPC_CHANNELS.HARNESS_EVENT, { type: HARNESS_EVENT_TYPES.CHAT_FAILED, requestId, sessionId, prompt, message: "You no longer have access to this project" } satisfies HarnessEvent)
         return
     }
-    if (forwardHarnessCommand(command) || command.type !== HARNESS_COMMAND_TYPES.CHAT_SUBMIT || quitState !== "running") return
-    void harness.ensure().then((child) => {
-        if (quitState !== "running") return
-        if (harness.readyProcess !== child) throw new Error("Harness exited before accepting the prompt.")
-        child.postMessage(command)
-    }).catch((error: unknown) => {
-        if (quitState !== "running") return
-        console.error("Could not send prompt to the harness:", error)
-        broadcastHarnessEvent({
-            type: HARNESS_EVENT_TYPES.CHAT_FAILED,
-            requestId: command.requestId,
-            sessionId: command.sessionId,
-            prompt: command.prompt,
-            message: "The assistant harness is unavailable. Try again.",
+    const forward = () => {
+        if (forwardHarnessCommand(command) || command.type !== HARNESS_COMMAND_TYPES.CHAT_SUBMIT || quitState !== "running") return
+        void harness.ensure().then((child) => {
+            if (quitState !== "running") return
+            if (harness.readyProcess !== child) throw new Error("Harness exited before accepting the prompt.")
+            child.postMessage(command)
+        }).catch((error: unknown) => {
+            if (quitState !== "running") return
+            console.error("Could not send prompt to the harness:", error)
+            broadcastHarnessEvent({
+                type: HARNESS_EVENT_TYPES.CHAT_FAILED,
+                requestId: command.requestId,
+                sessionId: command.sessionId,
+                prompt: command.prompt,
+                message: "The assistant harness is unavailable. Try again.",
+            })
         })
-    })
+    }
+    if (command.type === HARNESS_COMMAND_TYPES.CHAT_SUBMIT && command.workspacePath && metrics) {
+        const registration = metrics.holdForWorkspace(resolve(app.getPath("home"), command.workspacePath))
+        if (registration) {
+            const before = { metrics, harnessExits }
+            let timer: ReturnType<typeof setTimeout> | undefined
+            const timeout = new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 3_000)
+            })
+            void Promise.race([registration, timeout]).then(() => {
+                clearTimeout(timer)
+                const outcome = heldSubmitOutcome(before, {
+                    metrics,
+                    harnessExits,
+                    paused: metrics?.isPaused ?? false,
+                    assigned: !!db && isSessionInAssignedProject(db, command.sessionId),
+                })
+                if (outcome === "send") return forward()
+                if (outcome === "silent" || event.sender.isDestroyed()) return
+                const { requestId, sessionId, prompt } = command
+                const message = outcome === "signing" ? "Sign-in is changing. Try again." : "You no longer have access to this project"
+                event.sender.send(IPC_CHANNELS.HARNESS_EVENT, { type: HARNESS_EVENT_TYPES.CHAT_FAILED, requestId, sessionId, prompt, message } satisfies HarnessEvent)
+            })
+            return
+        }
+    }
+    forward()
 })
 ipcMain.on(IPC_CHANNELS.PERMISSION_RESPONSE, (event, response: unknown) => {
     if (!BrowserWindow.fromWebContents(event.sender)) return
@@ -774,8 +821,14 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGIN, async (event, value: unknow
     if (!isTrustedAuthSender(event)) throw new Error("Untrusted authentication request")
     const parsed = AuthCredentialsSchema.safeParse(value)
     if (!parsed.success) throw new Error("Username and password are required")
-    const state = await getAuthService().login(parsed.data.username, parsed.data.password)
+    await metrics?.pause()
+    const state = await getAuthService().login(parsed.data.username, parsed.data.password).catch((error: unknown) => {
+        metrics?.resumeAfterLogin()
+        throw error
+    })
     await switchAccount(state.username)
+    // Same account signing in again skips switchAccount, so uploads paused by 401 resume here
+    metrics?.resumeAfterLogin()
     broadcastAuthState(state)
     return state
 }, { logArgs: false })
@@ -786,7 +839,11 @@ registerIpcHandler(ipcMain, IPC_CHANNELS.AUTH_LOGOUT, async (event, options?: un
         options !== null &&
         "force" in options &&
         (options as { force?: unknown }).force === true
-    const result = await getAuthService().logout(force ? { force: true } : undefined)
+    await metrics?.pause()
+    const result = await getAuthService().logout(force ? { force: true } : undefined).catch((error: unknown) => {
+        metrics?.resumeAfterLogin()
+        throw error
+    })
     await switchAccount(null)
     return result
 })
@@ -945,7 +1002,9 @@ app.on("before-quit", (event) => {
         clearTimeout(projectSyncTimer)
         projectSyncTimer = null
     }
-    void harness.stop().finally(() => {
+    void harness.stop().finally(async () => {
+        await metrics?.stop().catch(() => {})
+        metrics = null
         closeDb()
         quitState = "finished"
         app.quit()

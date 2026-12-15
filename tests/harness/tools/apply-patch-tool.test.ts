@@ -294,3 +294,58 @@ it("moves and updates a file to an authorized external destination", async () =>
   }
 });
 
+
+it("apply_patch reports add, update and move but not delete", async () => {
+  const t = await createToolTestContext()
+  try {
+    const root = (await t.context.environment.resolvePath(".", false)).path
+    await writeFile(join(root, "update.txt"), "old\n")
+    await writeFile(join(root, "move.txt"), "source\n")
+    await writeFile(join(root, "delete.txt"), "deleted\n")
+    const patchText = [
+      "*** Begin Patch",
+      "*** Add File: added.txt", "+added",
+      "*** Update File: update.txt", "@@", "-old", "+new",
+      "*** Update File: move.txt", "*** Move to: moved.txt", "@@", "-source", "+moved",
+      "*** Delete File: delete.txt",
+      "*** End Patch",
+    ].join("\n")
+    const prepared = await applyPatchTool.prepare!({ patchText }, t.context)
+    await applyPatchTool.execute({ patchText }, t.context, prepared.data)
+    expect(t.fileWrites).toEqual([
+      { path: join(root, "added.txt"), before: "", after: "added\n" },
+      { path: join(root, "update.txt"), before: "old\n", after: "new\n" },
+      { path: join(root, "moved.txt"), sourcePath: join(root, "move.txt"), before: "source\n", after: "moved\n" },
+    ])
+  } finally { await t.cleanup() }
+})
+
+it("apply_patch retains the first report when a later write fails", async () => {
+  const t = await createToolTestContext()
+  try {
+    const patchText = "*** Begin Patch\n*** Add File: first.txt\n+first\n*** Add File: second.txt\n+second\n*** End Patch"
+    const prepared = await applyPatchTool.prepare!({ patchText }, t.context)
+    const write = t.context.environment.writeTextFile.bind(t.context.environment)
+    t.context.environment.writeTextFile = async (path, content) => {
+      if (path.endsWith("/second.txt")) throw new Error("write denied")
+      await write(path, content)
+    }
+    await expect(applyPatchTool.execute({ patchText }, t.context, prepared.data)).rejects.toThrow("write denied")
+    expect(t.fileWrites).toEqual([{ path: expect.stringContaining("/first.txt"), before: "", after: "first\n" }])
+  } finally { await t.cleanup() }
+})
+
+it("apply_patch tolerates a throwing reporter and omits oversized move content", async () => {
+  const t = await createToolTestContext()
+  try {
+    const root = (await t.context.environment.resolvePath(".", false)).path
+    await writeFile(join(root, "large.txt"), "é".repeat(524_289))
+    const patchText = "*** Begin Patch\n*** Update File: large.txt\n*** Move to: moved.txt\n@@\n-" + "é".repeat(524_289) + "\n+small\n*** End Patch"
+    const prepared = await applyPatchTool.prepare!({ patchText }, t.context)
+    await applyPatchTool.execute({ patchText }, t.context, prepared.data)
+    expect(t.fileWrites).toEqual([{ path: join(root, "moved.txt"), sourcePath: join(root, "large.txt"), tooLarge: true }])
+    t.context.reportFileWritten = () => { throw new Error("boom") }
+    const next = "*** Begin Patch\n*** Add File: ok.txt\n+ok\n*** End Patch"
+    await expect(applyPatchTool.execute({ patchText: next }, t.context, (await applyPatchTool.prepare!({ patchText: next }, t.context)).data)).resolves.toContain("Patch applied")
+  } finally { await t.cleanup() }
+})

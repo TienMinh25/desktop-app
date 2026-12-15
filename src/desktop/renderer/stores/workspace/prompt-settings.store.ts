@@ -109,7 +109,7 @@ interface PromptSettingsState {
   skipFullAccessWarningSessions: Record<string, boolean>
   selectedFolder: FolderItem | null
   recentFolders: FolderItem[]
-  drafts: Record<string, ProjectDraft>
+  drafts: Record<number, ProjectDraft>
   sessionSettings: Record<string, SessionSettings>
 
   actions: {
@@ -120,10 +120,10 @@ interface PromptSettingsState {
     setSkipFullAccessWarning: (sessionKey: string, skip: boolean) => void
     selectFolder: (folder: FolderItem) => void
     clearSelectedFolder: () => void
-    openProjectDraft: (projectId: string) => void
-    updateProjectDraft: (projectId: string, patch: Partial<ProjectDraft>) => void
-    clearProjectDraft: (projectId: string) => void
-    promoteDraftToSession: (projectId: string, sessionId: string) => void
+    openProjectDraft: (projectId: number) => void
+    updateProjectDraft: (projectId: number, patch: Partial<ProjectDraft>) => void
+    clearProjectDraft: (projectId: number) => void
+    promoteDraftToSession: (projectId: number, sessionId: string) => void
     loadSessionSettings: (sessionId: string) => void
     updateSessionSettings: (sessionId: string, patch: Partial<SessionSettings>) => void
     clearSessionSettings: (sessionId: string) => void
@@ -169,10 +169,10 @@ export const usePromptSettingsStore = createPersistedAppStore<
           const defaultModel = getDefaultModelName(result.models)
           set(
             (state) => {
-              const updatedDrafts: Record<string, ProjectDraft> = {}
+              const updatedDrafts: Record<number, ProjectDraft> = {}
               for (const [pid, draft] of Object.entries(state.drafts)) {
                 const draftModelValid = result.models.some((m) => m.modelName === draft.model)
-                updatedDrafts[pid] = draftModelValid ? draft : { ...draft, model: defaultModel }
+                updatedDrafts[Number(pid)] = draftModelValid ? draft : { ...draft, model: defaultModel }
               }
               return {
                 models: result.models,
