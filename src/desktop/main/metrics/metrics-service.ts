@@ -1,4 +1,5 @@
-import type { HarnessMetricEvent } from "../../../contracts/metric-events"
+import { dirname } from "node:path"
+import { METRIC_EVENT_TYPES, type HarnessMetricEvent } from "../../../contracts/metric-events"
 import type { Db } from "../../../infrastructure/db/sqlite"
 import type { BackendHttpClient } from "../../../infrastructure/http/backend-http-client"
 import { handleHarnessEvent } from "./harness-events"
@@ -98,6 +99,11 @@ export class MetricsService {
       handleHarnessEvent(this.db, event, this.now())
     } catch {
       return
+    }
+    // The workspace may only contain the repo, so watch the one that owns the written file
+    // shortcut: a push that lands before this baseline is read is missed, discover nested repos at submit if that shows up
+    if (event.type === METRIC_EVENT_TYPES.FILE_WRITTEN && event.after !== undefined) {
+      void this.watchWorkspace(dirname(event.filePath))
     }
     this.requestUpload()
   }

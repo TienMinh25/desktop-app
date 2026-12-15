@@ -3,10 +3,12 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { Response } from "undici"
 import { METRIC_EVENT_TYPES, type TurnStartedMetric } from "../../../src/contracts/metric-events"
 import { MetricsService, scanDelayMs } from "../../../src/desktop/main/metrics/metrics-service"
+import { registerRepo, scanRepo } from "../../../src/desktop/main/metrics/remote-scanner"
 import { enqueue, type MetricEvent } from "../../../src/desktop/main/metrics/store"
 import { uploadDelayMs, type UploadResult } from "../../../src/desktop/main/metrics/uploader"
 import { configureConnection, migrate, type Db } from "../../../src/infrastructure/db/sqlite"
 import type { BackendHttpClient } from "../../../src/infrastructure/http/backend-http-client"
+import { createGitFixture } from "./git-fixture"
 
 const DAY_MS = 86_400_000
 const FIVE_MINUTES_MS = 300_000
@@ -768,3 +770,44 @@ test("only the first prompt of a workspace is held, even when registration keeps
   expect(service.holdForWorkspace("/w")).toBeNull()
   expect(register).toHaveBeenCalledTimes(2)
 })
+
+for (const parentIsRepo of [false, true]) {
+  test(`counts pushed lines in a repo nested in the workspace, parent is ${parentIsRepo ? "a repo" : "a plain folder"}`, async () => {
+    const f = createGitFixture()
+    const db = memoryDb()
+    const service = new MetricsService({ db, http: acceptingHttp(), scan: scanRepo, register: registerRepo })
+    try {
+      // The fixture base is the workspace and the dev clone is the repo inside it
+      if (parentIsRepo) f.sh(f.base, "init", "-q")
+      await service.holdForWorkspace(f.base)
+
+      const content = "const a = 1\nconst b = 2\n"
+      const filePath = f.write(f.dev, "src/a.ts", content)
+      service.onHarnessEvent({
+        type: METRIC_EVENT_TYPES.FILE_WRITTEN,
+        requestId: "r1",
+        callId: "c1",
+        projectId: 42,
+        modelName: "deepseek-v3",
+        filePath,
+        after: content,
+        occurredAt: "2026-12-12T03:00:00.000Z",
+      })
+      const watched = () => db.prepare("SELECT repo_root FROM watched_repos").all() as { repo_root: string }[]
+      for (let i = 0; i < 100 && watched().length === 0; i += 1) await Bun.sleep(50)
+      expect(watched()).toHaveLength(1)
+
+      f.commit(f.dev, "add a")
+      f.sh(f.dev, "push", "-q", "origin", "main")
+      const submitted = () => db.prepare("SELECT 1 FROM metric_outbox WHERE payload_json LIKE '%code_submitted%'").all()
+      for (let i = 0; i < 100 && submitted().length === 0; i += 1) {
+        await scanRepo(db, watched()[0]!.repo_root)
+        await Bun.sleep(50)
+      }
+      expect(submitted()).toHaveLength(1)
+    } finally {
+      await service.stop()
+      f.cleanup()
+    }
+  }, 30_000)
+}

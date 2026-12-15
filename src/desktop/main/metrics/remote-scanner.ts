@@ -97,9 +97,11 @@ export async function registerRepo(db: Db, workspace: string, now = Date.now(), 
     if ((await git(rawRoot, ["rev-parse", "--is-shallow-repository"], signal)).trim() === "true") return null
     const url = (await git(rawRoot, ["remote", "get-url", "origin"], signal)).trim()
     if (!url) return null
+    const root = normalizeFilePath(rawRoot)
+    // Already watched with this origin, so keep its baseline and skip the network call
+    if (db.prepare("SELECT 1 FROM watched_repos WHERE repo_root = ? AND repository_id = ?").get(root, repositoryId(url))) return root
     const heads = await lsRemote(rawRoot, signal)
     signal?.throwIfAborted()
-    const root = normalizeFilePath(rawRoot)
     // A new origin needs a new baseline, the same one keeps the baseline it has
     db.prepare(`INSERT INTO watched_repos (repo_root, repository_id, remote_heads, last_scan_at)
       VALUES (?, ?, ?, ?)
