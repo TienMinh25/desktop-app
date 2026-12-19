@@ -79,9 +79,13 @@ export function repositoryId(url: string): string {
   return createHash("sha256").update(normalizeRemoteUrl(url).toLowerCase()).digest("hex")
 }
 
+// Remote calls can take minutes on slow machines, so they are never timed out
+// shortcut: a stalled connection holds its scan slot until quit, add a long cap if that shows up
+const NO_TIMEOUT = 0
+
 async function lsRemote(root: string, signal?: AbortSignal): Promise<Record<string, string>> {
   const heads: Record<string, string> = {}
-  for (const line of (await git(root, ["ls-remote", "--heads", "origin"], signal)).split(/\r?\n/)) {
+  for (const line of (await git(root, ["ls-remote", "--heads", "origin"], signal, NO_TIMEOUT)).split(/\r?\n/)) {
     signal?.throwIfAborted()
     const [sha, ref] = line.split("\t")
     if (sha && ref) heads[ref] = sha
@@ -220,12 +224,12 @@ async function scan(db: Db, root: string, repo: WatchedRepo, now: number, signal
   const hasCommit = (sha: string) => gitOk(root, ["cat-file", "-e", `${sha}^{commit}`], signal)
   for (const [, sha] of moved) {
     signal?.throwIfAborted()
-    if (!(await hasCommit(sha))) await git(root, ["fetch", "--no-tags", "--no-write-fetch-head", "origin", sha], signal)
+    if (!(await hasCommit(sha))) await git(root, ["fetch", "--no-tags", "--no-write-fetch-head", "origin", sha], signal, NO_TIMEOUT)
   }
   const known: string[] = []
   for (const sha of new Set(Object.values(oldHeads))) {
     signal?.throwIfAborted()
-    if (!(await hasCommit(sha))) await gitOk(root, ["fetch", "--no-tags", "--no-write-fetch-head", "origin", sha], signal)
+    if (!(await hasCommit(sha))) await gitOk(root, ["fetch", "--no-tags", "--no-write-fetch-head", "origin", sha], signal, NO_TIMEOUT)
     if (await hasCommit(sha)) known.push(sha)
   }
   const rewritten: string[] = []

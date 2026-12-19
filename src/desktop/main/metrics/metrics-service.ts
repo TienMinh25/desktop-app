@@ -27,7 +27,7 @@ interface WatchedScan {
 
 export function scanDelayMs(failureCount: number, random: number): number {
   if (failureCount > 0) return Math.min(120_000 * 2 ** (failureCount - 1), 900_000)
-  return 270_000 + 60_000 * random
+  return 378_000 + 84_000 * random
 }
 
 function defaultSetTimer(fn: () => void, ms: number): TimerHandle {

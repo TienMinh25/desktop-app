@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import type { Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, stat, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type {
   CommandResult,
   ExecutionEnvironment,
@@ -12,7 +12,7 @@ import type {
   TextFilePage,
   TextSearchResult,
 } from "./execution-environment";
-import { resolveShellInvocation } from "./shell-selector";
+import { classifyDialect, resolveShellInvocation, type ShellDialect } from "./shell-selector";
 import { READ_LIMITS } from "./read-limits";
 import { RipgrepRunner } from "./ripgrep-runner";
 
@@ -258,6 +258,13 @@ export class LocalExecutionEnvironment implements ExecutionEnvironment {
     const workspace = await realpath(root);
     if (root !== this.workspacePath && workspace !== root)
       throw new Error("Search directory changed after permission was granted");
+    if ((await stat(workspace)).isFile()) {
+      return {
+        files: [{ absolutePath: workspace, relativePath: basename(workspace) }],
+        visitedEntries: 1,
+        truncated: false,
+      };
+    }
     return await this.ripgrep.listFiles(workspace, pattern, maxFiles);
   }
 
@@ -272,6 +279,16 @@ export class LocalExecutionEnvironment implements ExecutionEnvironment {
     const workspace = await realpath(root);
     if (root !== this.workspacePath && workspace !== root)
       throw new Error("Search directory changed after permission was granted");
+    if ((await stat(workspace)).isFile()) {
+      return await this.ripgrep.searchText(
+        dirname(workspace),
+        pattern,
+        glob,
+        maxResults,
+        caseSensitive,
+        [basename(workspace)],
+      );
+    }
     return await this.ripgrep.searchText(
       workspace,
       pattern,
@@ -396,6 +413,11 @@ export class LocalExecutionEnvironment implements ExecutionEnvironment {
         throw new Error(`Patch move target must differ from its source: ${operation.path}`);
     }
     return [...new Set(paths)];
+  }
+
+  shellDialect(): ShellDialect {
+    // The command only shapes args; the executable depends on platform and env, as in runCommand.
+    return classifyDialect(resolveShellInvocation("", process.platform, process.env).executable);
   }
 
   async runCommand(command: string, requestedTimeout = 120_000): Promise<CommandResult> {

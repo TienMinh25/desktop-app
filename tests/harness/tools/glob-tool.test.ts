@@ -111,3 +111,32 @@ it("does not list an external directory when permission is denied", async () => 
     await rm(external, { recursive: true, force: true });
   }
 });
+
+it("returns the single file when path points to a file inside the workspace", async () => {
+  const testContext = await createToolTestContext();
+  try {
+    await mkdir(join(testContext.context.workspacePath, "backend"));
+    await writeFile(
+      join(testContext.context.workspacePath, "backend", "target.txt"),
+      "content",
+    );
+    await writeFile(
+      join(testContext.context.workspacePath, "backend", "sibling.txt"),
+      "other",
+    );
+    const registry = new ToolRegistry();
+    registry.register(globTool);
+    const result = await registry.execute(
+      "glob",
+      JSON.stringify({ pattern: "**/*", path: "backend/target.txt" }),
+      testContext.context,
+      "call",
+    );
+    const canonicalFile = realpathSync(
+      join(testContext.context.workspacePath, "backend", "target.txt"),
+    );
+    expect(result.output).toBe(`Search root: ${canonicalFile}\ntarget.txt`);
+  } finally {
+    await testContext.cleanup();
+  }
+});

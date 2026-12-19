@@ -206,3 +206,31 @@ it("limits a relative search root to the requested workspace subdirectory", asyn
     await testContext.cleanup();
   }
 });
+
+it("searches a single file when path points to a file inside the workspace", async () => {
+  const testContext = await createToolTestContext();
+  try {
+    await mkdir(join(testContext.context.workspacePath, "backend"));
+    await writeFile(
+      join(testContext.context.workspacePath, "backend", "target.txt"),
+      "first\nneedle target\nlast\n",
+    );
+    await writeFile(
+      join(testContext.context.workspacePath, "backend", "sibling.txt"),
+      "needle sibling\n",
+    );
+    const registry = new ToolRegistry();
+    registry.register(grepTool);
+    const result = await registry.execute(
+      "grep",
+      JSON.stringify({ pattern: "needle", path: "backend/target.txt" }),
+      testContext.context,
+      "call",
+    );
+    expect(result.output).toContain("target.txt:2: needle target");
+    expect(result.output).not.toContain("sibling.txt");
+    expect(result.output).not.toContain("needle sibling");
+  } finally {
+    await testContext.cleanup();
+  }
+});

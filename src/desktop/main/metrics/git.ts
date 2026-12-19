@@ -3,12 +3,12 @@ import { promisify } from "node:util"
 
 const run = promisify(execFile)
 
-// Run git without a shell, without credential prompts, and with a timeout
-export async function git(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
+// Run git without a shell, without credential prompts, and with a timeout (0 = none)
+export async function git(cwd: string, args: string[], signal?: AbortSignal, timeout = 30_000): Promise<string> {
   signal?.throwIfAborted()
   const { stdout } = await run("git", ["-C", cwd, ...args], {
     signal,
-    timeout: 30_000,
+    timeout,
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
     env: {
@@ -26,9 +26,9 @@ export async function git(cwd: string, args: string[], signal?: AbortSignal): Pr
   return stdout
 }
 
-export async function gitOk(cwd: string, args: string[], signal?: AbortSignal): Promise<boolean> {
+export async function gitOk(cwd: string, args: string[], signal?: AbortSignal, timeout?: number): Promise<boolean> {
   try {
-    await git(cwd, args, signal)
+    await git(cwd, args, signal, timeout)
     return true
   } catch (error) {
     signal?.throwIfAborted()

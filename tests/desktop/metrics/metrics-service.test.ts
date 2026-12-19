@@ -398,9 +398,9 @@ test("watchWorkspace is a no-op when scan and register are not passed", () => {
   expect(timers.entries).toEqual([])
 })
 
-test("scanDelayMs is 5 minutes plus or minus 10 percent", () => {
-  expect(scanDelayMs(0, 0)).toBe(270_000)
-  expect(scanDelayMs(0, 1)).toBe(330_000)
+test("scanDelayMs is 7 minutes plus or minus 10 percent", () => {
+  expect(scanDelayMs(0, 0)).toBe(378_000)
+  expect(scanDelayMs(0, 1)).toBe(462_000)
 })
 
 test("scanDelayMs backs off 2, 4, 8 minutes and caps at 15", () => {
@@ -466,7 +466,7 @@ test("watchWorkspace registers once before scanning the returned root", async ()
   await flushMicrotasks()
   expect(register).toHaveBeenCalledTimes(1)
   expect(scan).toHaveBeenCalledTimes(1)
-  expect(timers.active().filter((t) => t.ms === 270_000)).toHaveLength(1)
+  expect(timers.active().filter((t) => t.ms === 378_000)).toHaveLength(1)
   await service.stop()
 })
 
@@ -507,9 +507,9 @@ test("scan failures back off and success resets jittered periodic scheduling", a
   fail = false
   timers.fireByMs(900_000)
   await flushMicrotasks()
-  expect(timers.active().filter((t) => t.ms === 270_000)).toHaveLength(1)
+  expect(timers.active().filter((t) => t.ms === 378_000)).toHaveLength(1)
   fail = true
-  timers.fireByMs(270_000)
+  timers.fireByMs(378_000)
   await flushMicrotasks()
   expect(timers.active().filter((t) => t.ms === 120_000)).toHaveLength(1)
   await service.stop()
@@ -542,11 +542,11 @@ test("checks the account before initial, queued, and periodic scans", async () =
   pending.resolve(null)
   await flushMicrotasks()
   expect(scan).toHaveBeenCalledTimes(2)
-  for (const timer of timers.active().filter((t) => t.ms === 270_000)) timers.fire(timer)
+  for (const timer of timers.active().filter((t) => t.ms === 378_000)) timers.fire(timer)
   await flushMicrotasks()
   expect(scan).toHaveBeenCalledTimes(2)
   current = true
-  for (const timer of timers.active().filter((t) => t.ms === 270_000)) timers.fire(timer)
+  for (const timer of timers.active().filter((t) => t.ms === 378_000)) timers.fire(timer)
   await flushMicrotasks()
   expect(scan.mock.calls.length).toBeGreaterThan(2)
   await service.stop()
@@ -623,7 +623,7 @@ test("FIX-X #1 pause blocks event, scan and stale timer uploads until resume", a
   await flushMicrotasks()
   expect(upload).not.toHaveBeenCalled()
   expect(outboxCount(db)).toBe(1)
-  expect(timers.active().every((timer) => timer.ms === DAY_MS || timer.ms === 270_000)).toBe(true)
+  expect(timers.active().every((timer) => timer.ms === DAY_MS || timer.ms === 378_000)).toBe(true)
   service.resumeAfterLogin()
   await flushMicrotasks()
   expect(upload).toHaveBeenCalledTimes(1)

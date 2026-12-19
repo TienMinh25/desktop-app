@@ -8,6 +8,20 @@ export interface ShellInvocation {
   windowsVerbatimArguments?: boolean
 }
 
+export type ShellDialect = "bash" | "powershell" | "unknown"
+
+function shellName(executable: string): string {
+  return basename(executable).toLowerCase().replace(/\.exe$/, "")
+}
+
+/** Which literal-write grammar applies to the shell that will run a command. cmd and unknown shells are not counted. */
+export function classifyDialect(executable: string): ShellDialect {
+  const name = shellName(executable)
+  if (name === "bash" || name === "sh" || name === "zsh") return "bash"
+  if (name === "pwsh" || name === "powershell") return "powershell"
+  return "unknown"
+}
+
 export function resolveShellInvocation(command: string, platform: NodeJS.Platform | string, env: NodeJS.ProcessEnv): ShellInvocation {
   const os = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : platform
   const windows = os === "Windows"
@@ -81,7 +95,7 @@ function requireAccess(file: string, mode: number): void {
 }
 
 function shellArguments(executable: string, command: string): Pick<ShellInvocation, "args" | "windowsVerbatimArguments"> {
-  const name = basename(executable).toLowerCase().replace(/\.exe$/, "")
+  const name = shellName(executable)
   if (name === "cmd") return { args: ["/d", "/s", "/c", `"${command}"`], windowsVerbatimArguments: true }
   if (name === "pwsh" || name === "powershell") return { args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command] }
   if (name === "zsh") return { args: ["+o", "nomatch", "-c", command] }

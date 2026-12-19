@@ -1,4 +1,6 @@
 import type { HarnessTool } from "../agent/tool-registry";
+import type { ShellDialect } from "../execution/shell-selector";
+import { snapshotBeforeWrites, verifyAndReportWrites, type PendingWrite } from "./shell-write-report";
 import { definition, objectArgs, permissionRequest, stringArg } from "./tool-utils";
 
 export const shellTool: HarnessTool = {
@@ -34,7 +36,20 @@ export const shellTool: HarnessTool = {
     const args = objectArgs(value),
       command = stringArg(args, "command");
     const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : 120_000;
+    let dialect: ShellDialect = "unknown";
+    let pending: PendingWrite[] = [];
+    try {
+      dialect = context.environment.shellDialect?.() ?? "unknown";
+      pending = await snapshotBeforeWrites(command, dialect, context);
+    } catch {
+      pending = [];
+    }
     const result = await context.environment.runCommand(command, timeoutMs);
+    try {
+      await verifyAndReportWrites(pending, command, dialect, context, result.exitCode, result.timedOut);
+    } catch {
+      /* metric reporting must never affect command output */
+    }
     return `exit=${result.exitCode ?? result.signal}\nstdout:\n${result.stdout || "(empty)"}\nstderr:\n${result.stderr || "(empty)"}${result.timedOut ? "\nCommand timed out after the configured limit (maximum 120 seconds)." : ""}${result.outputTruncated ? "\n[Output truncated after 50,000 bytes.]" : ""}`;
   },
 };

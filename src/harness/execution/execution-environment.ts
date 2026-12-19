@@ -1,4 +1,5 @@
 import type { FileWrite } from "../agent/tool-registry"
+import type { ShellDialect } from "./shell-selector"
 export interface ResolvedPath {
   path: string;
   insideWorkspace: boolean;
@@ -68,5 +69,7 @@ export interface ExecutionEnvironment {
   validatePatch(patch: string): string[];
   applyPatch(patch: string, authorizedPaths?: string[], onFileWritten?: (change: FileWrite) => void): Promise<string>
   runCommand(command: string, timeoutMs?: number): Promise<CommandResult>;
+  /** Dialect of the shell runCommand will use; absent means unknown. */
+  shellDialect?(): ShellDialect;
   close(): void;
 }
